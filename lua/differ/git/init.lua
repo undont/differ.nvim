@@ -1213,17 +1213,13 @@ local function session_in_tab(tab)
     end
     local pr = require("differ.pr").current_session()
     if pr and pr.session_tab == tab then
-        local session = { root = pr.root } ---@type differ.git.TabSession
+        local session = { ---@type differ.git.TabSession
+            root = pr.root,
+            return_tab = pr.return_tab,
+            close = require("differ.pr").end_session,
+        }
         if not pr.root then
             session.refusal = ("no local clone of %s/%s"):format(pr.coords.owner, pr.coords.repo)
-        end
-        -- the overview page alone has no carry-out; the review's panel ends it
-        local panel = pr.panel
-        if panel then
-            session.return_tab = panel.return_tab
-            session.close = function()
-                panel:close()
-            end
         end
         return session
     end

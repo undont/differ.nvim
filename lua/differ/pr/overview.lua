@@ -131,15 +131,17 @@ function M.teardown()
     buf, anchors, quotes, expanded, last = nil, nil, nil, {}, nil
 end
 
--- end the session when the page window is closed: pre-review that's the only exit (q
--- is inert there); with a live review it matches the diff's close guard, so :q on the
--- layered page leaves the PR rather than stranding a hidden panel. deferred like the
--- view's guard, tab/panel teardown isn't allowed inside WinClosed. entering the review
--- disarms first (the window is repurposed, not closed)
+-- end the session when the page window is closed or another buffer is swapped into
+-- it: pre-review that's the only exit (q is inert there); with a live review it matches
+-- the diff's guards, so :q or :edit on the layered page leaves the PR rather than
+-- stranding a hidden panel. deferred like the view's guard, tab/panel teardown isn't
+-- allowed inside WinClosed. entering the review disarms first (the window is
+-- repurposed, not closed)
 ---@param session table
 ---@param win integer
 local function arm_guard(session, win)
     local group = vim.api.nvim_create_augroup(GUARD, { clear = true })
+    require("differ.git").guard(win, vim.api.nvim_win_get_buf(win), { group = group })
     vim.api.nvim_create_autocmd("WinClosed", {
         group = group,
         pattern = tostring(win),

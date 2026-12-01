@@ -557,6 +557,51 @@ describe("pr overview cursor + window-close guard", function()
         restore()
     end)
 
+    -- :edit on the page carries the file out to the tab the pr was opened from
+    ---@param launch integer
+    ---@param tabs integer
+    ---@param win integer
+    local function edit_carries_out(launch, tabs, win)
+        local file = vim.fn.tempname() .. ".txt"
+        vim.fn.writefile({ "one", "two" }, file)
+        vim.api.nvim_set_current_win(win)
+        vim.cmd.edit(vim.fn.fnameescape(file))
+        assert.is_true(vim.wait(1000, function()
+            return pr.current_session() == nil
+        end))
+        assert.are.equal(tabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(launch, vim.api.nvim_get_current_tabpage())
+        assert.are.equal(
+            vim.fn.resolve(file),
+            vim.fn.resolve(vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()))
+        )
+        assert.are.equal(-1, overview_buf())
+        vim.fn.delete(file)
+    end
+
+    it(":edit on the page pre-review ends the session and carries the file out", function()
+        local launch = vim.api.nvim_get_current_tabpage()
+        local tabs = #vim.api.nvim_list_tabpages()
+        local restore = open_overview(default_responses())
+        local s = pr.current_session()
+        assert.is_nil(s.panel)
+        edit_carries_out(launch, tabs, s.overview_win)
+        restore()
+    end)
+
+    it(":edit on the page with a live review ends the session and carries the file out", function()
+        local launch = vim.api.nvim_get_current_tabpage()
+        local tabs = #vim.api.nvim_list_tabpages()
+        local restore = open_overview(default_responses())
+        local s = enter_review()
+        local before = overview_tick()
+        assert.is_true(fire(s.view:column_for("new").bufnr, "PR overview"))
+        wait_overview(before)
+        edit_carries_out(launch, tabs, s.overview_win)
+        assert.is_false(s.panel:is_open())
+        restore()
+    end)
+
     it("closing the page window with a live review also ends the session", function()
         local restore = open_overview(default_responses())
         local s = enter_review()
