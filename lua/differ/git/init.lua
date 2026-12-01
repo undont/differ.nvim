@@ -1205,7 +1205,11 @@ end
 local function session_in_tab(tab)
     local merge = require("differ.merge").current()
     if merge and merge.session_tab == tab then
-        return { root = merge.root }
+        return {
+            root = merge.root,
+            return_tab = merge.return_tab,
+            close = require("differ.merge").close,
+        }
     end
     local pr = require("differ.pr").current_session()
     if pr and pr.session_tab == tab then
