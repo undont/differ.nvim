@@ -1172,34 +1172,58 @@ function M.current_file()
     return file
 end
 
--- the repo of a differ session hosted in the current tabpage, and whether one is. the
--- session singletons are global, so one in another tab never counts. a pr session with no
--- verified local clone matches with a nil repo and the refusal
----@return string|nil root
----@return boolean matched
----@return string|nil refusal
-local function session_root()
-    local tab = vim.api.nvim_get_current_tabpage()
+---@class differ.git.TabSession
+---@field root string|nil  nil with `refusal` for a pr session with no verified local clone
+---@field refusal string|nil
+---@field return_tab integer|nil
+---@field close fun()|nil  ends the session; nil where navigating away doesn't carry out
+
+---@param owner differ.Panel|differ.History
+---@return differ.git.TabSession
+local function owned_session(owner)
+    return {
+        root = owner.root,
+        return_tab = owner.return_tab,
+        close = function()
+            owner:close()
+        end,
+    }
+end
+
+-- the differ session hosted in `tab`, if any. the session singletons are global, so one
+-- in another tab never counts. `tab` may be a closed tab's handle
+---@param tab integer
+---@return differ.git.TabSession|nil
+local function session_in_tab(tab)
     local merge = require("differ.merge").current()
     if merge and merge.session_tab == tab then
-        return merge.root, true
+        return { root = merge.root }
     end
     local pr = require("differ.pr").current_session()
     if pr and pr.session_tab == tab then
+        local session = { root = pr.root } ---@type differ.git.TabSession
         if not pr.root then
-            return nil, true, ("no local clone of %s/%s"):format(pr.coords.owner, pr.coords.repo)
+            session.refusal = ("no local clone of %s/%s"):format(pr.coords.owner, pr.coords.repo)
         end
-        return pr.root, true
+        -- the overview page alone has no carry-out; the review's panel ends it
+        local panel = pr.panel
+        if panel then
+            session.return_tab = panel.return_tab
+            session.close = function()
+                panel:close()
+            end
+        end
+        return session
     end
     local panel = require("differ.panel").current()
     if panel and panel.session_tab == tab then
-        return panel.root, true
+        return owned_session(panel)
     end
     local history = require("differ.history").current()
     if history and history.session_tab == tab then
-        return history.root, true
+        return owned_session(history)
     end
-    return nil, false
+    return nil
 end
 
 -- the repo a command acts on: the current file's, else a differ session's in this tab,
@@ -1215,14 +1239,14 @@ function M.target_root()
         end
         return root
     end
-    local root, matched, refusal = session_root()
-    if matched and not root then
-        return nil, refusal
+    local session = session_in_tab(vim.api.nvim_get_current_tabpage())
+    if session and not session.root then
+        return nil, session.refusal
     end
-    if matched then
-        return root
+    if session then
+        return session.root
     end
-    root = M.root(vim.fn.getcwd())
+    local root = M.root(vim.fn.getcwd())
     if not root then
         return nil, "not inside a git repository"
     end
@@ -2409,25 +2433,57 @@ function M.range_history(opts)
     return history
 end
 
+-- end the session when another buffer is swapped into `win` in place of `buf` (a picker,
+-- :edit), handing `on_away` the swapped-in buffer; by default the session ends and
+-- carries it out. a closed window is ignored. BufWinLeave fires before the swap lands,
+-- hence the schedule
+---@param win integer
+---@param buf integer
+---@param opts { group: integer, on_away?: fun(foreign: integer) }
+function M.guard(win, buf, opts)
+    local tab = vim.api.nvim_win_get_tabpage(win)
+    local on_away = opts.on_away
+        or function(foreign)
+            M.navigate_away(foreign, nil, tab)
+        end
+    vim.api.nvim_create_autocmd("BufWinLeave", {
+        group = opts.group,
+        buffer = buf,
+        desc = "differ: end the session when its window is navigated away",
+        callback = function()
+            vim.schedule(function()
+                if not vim.api.nvim_win_is_valid(win) then
+                    return
+                end
+                local foreign = vim.api.nvim_win_get_buf(win)
+                if foreign ~= buf and vim.api.nvim_buf_is_valid(foreign) then
+                    on_away(foreign)
+                end
+            end)
+        end,
+    })
+end
+
 -- the user navigated away in place inside a differ window (a picker / :edit swapped a
 -- buffer into the diff, panel or compose window). the session's windows live in their
 -- own tabpage, so end the session and carry the swapped-in buffer out to the tab it was
--- launched from, else the navigation dies with the tab. shared by every window's
--- navigate-away guard; a no-op once the session is already gone (idempotent)
+-- launched from, else the navigation dies with the tab. a no-op once the session is
+-- already gone (idempotent)
 ---@param repurposed integer|nil  the buffer the user navigated to, to re-home
----@param fallback_view differ.View|nil  a bare diff view to close when there's no owner
-function M.navigate_away(repurposed, fallback_view)
-    local owner = require("differ.panel").current() or require("differ.history").current()
-    if not owner then
-        -- a bare diff (no panel / history): just close it; the _discard guard leaves the
-        -- navigated window in place, so there's nothing to carry out
+---@param fallback_view differ.View|nil  a diff view to close when no session carries out
+---@param tab integer|nil  the session's tab, the current one when nil
+function M.navigate_away(repurposed, fallback_view, tab)
+    local session = session_in_tab(tab or vim.api.nvim_get_current_tabpage())
+    if not (session and session.close) then
+        -- the _discard guard leaves the navigated window in place, so there's nothing
+        -- to carry out
         if fallback_view then
             fallback_view:close()
         end
         return
     end
-    local return_tab = owner.return_tab
-    owner:close() -- on_close cascades to the diff view + the session tab
+    local return_tab = session.return_tab
+    session.close() -- cascades to the diff view + the session tab
     if
         repurposed
         and vim.api.nvim_buf_is_valid(repurposed)
