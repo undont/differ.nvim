@@ -2199,3 +2199,76 @@ describe(":Differ panel (zero-hunk entries)", function()
         assert.are.equal("", name)
     end)
 end)
+
+describe("help float navigate-away", function()
+    local Panel = require("differ.panel")
+
+    local function floats()
+        local n = 0
+        for _, w in ipairs(vim.api.nvim_list_wins()) do
+            if vim.api.nvim_win_get_config(w).relative ~= "" then
+                n = n + 1
+            end
+        end
+        return n
+    end
+
+    -- g? in `focus_of(p)`, then :edit in the float: the session ends and the file lands
+    -- in the launch tab with the float gone
+    local function carries_out(focus_of)
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        write(root .. "/elsewhere.lua", "return 99\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local origin_tab = vim.api.nvim_get_current_tabpage()
+        local ntabs = #vim.api.nvim_list_tabpages()
+
+        git_src.panel({ open_first = true })
+        vim.api.nvim_set_current_win(focus_of(Panel.current()))
+        vim.cmd("normal g?")
+        assert.are_not.equal("", vim.api.nvim_win_get_config(0).relative)
+        vim.cmd.edit(root .. "/elsewhere.lua")
+        vim.wait(500, function()
+            return Panel.current() == nil
+        end)
+        assert.is_nil(Panel.current())
+        assert.are.equal(ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(origin_tab, vim.api.nvim_get_current_tabpage())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+        assert.are.equal(0, floats())
+    end
+
+    it("carries the file out when :edit runs in the diff's help float", function()
+        carries_out(function(p)
+            return p.origin_win
+        end)
+    end)
+
+    it("carries the file out when :edit runs in the panel's help float", function()
+        carries_out(function(p)
+            return p.winid
+        end)
+    end)
+
+    it("opens the file in the launch window outside a session", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        write(root .. "/elsewhere.lua", "return 99\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local win = vim.api.nvim_get_current_win()
+        local tab = vim.api.nvim_get_current_tabpage()
+        local ntabs = #vim.api.nvim_list_tabpages()
+
+        require("differ.ui.help").show({ " q   close" })
+        assert.are_not.equal(win, vim.api.nvim_get_current_win())
+        vim.cmd.edit(root .. "/elsewhere.lua")
+        vim.wait(500, function()
+            return floats() == 0
+        end)
+        assert.are.equal(0, floats())
+        assert.are.equal(ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(tab, vim.api.nvim_get_current_tabpage())
+        assert.are.equal(win, vim.api.nvim_get_current_win())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+    end)
+end)

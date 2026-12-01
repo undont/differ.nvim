@@ -2448,7 +2448,7 @@ end
 -- hence the schedule
 ---@param win integer
 ---@param buf integer
----@param opts { group: integer, on_away?: fun(foreign: integer) }
+---@param opts { group?: integer, on_away?: fun(foreign: integer) }
 function M.guard(win, buf, opts)
     local tab = vim.api.nvim_win_get_tabpage(win)
     local on_away = opts.on_away

@@ -43,6 +43,26 @@ function M.open_centred(buf, width, height, opts)
     return vim.api.nvim_open_win(buf, true, config)
 end
 
+-- a buffer opened in float `win` in place of `buf` goes to `origin` instead and the
+-- float closes, so the guard on a session window in `origin` ends the session and carries
+-- it out. with `origin` gone it lands in the window focus returns to
+---@param win integer
+---@param buf integer
+---@param origin integer
+function M.hand_off(win, buf, origin)
+    require("differ.git").guard(win, buf, {
+        on_away = function(foreign)
+            pcall(vim.api.nvim_win_close, win, true)
+            local target = origin
+            if not vim.api.nvim_win_is_valid(target) then
+                target = vim.api.nvim_get_current_win()
+            end
+            vim.api.nvim_set_current_win(target)
+            vim.api.nvim_win_set_buf(target, foreign)
+        end,
+    })
+end
+
 -- a normal window beside `panel` to open content in: `origin` if it still is one, else
 -- another normal window in the panel's tabpage, else a fresh split carved off the panel
 -- (off the current window while the panel is hidden)
