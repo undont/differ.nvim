@@ -1264,6 +1264,51 @@ describe(":Differ continue", function()
         assert.are.equal("rebase options", assert(press_commit_key()).prompt)
     end)
 
+    -- `:edit f.txt` in the blank pane; the session should carry f.txt out to its launch tab
+    local function edit_from_blank(p)
+        local tabs = #vim.api.nvim_list_tabpages()
+        local launch = p.return_tab
+        vim.api.nvim_set_current_win(p.origin_win)
+        vim.cmd.edit(vim.fn.fnameescape(p.root .. "/f.txt"))
+        assert(
+            vim.wait(1000, function()
+                return require("differ.panel").current() == nil
+            end),
+            "the session outlived the :edit"
+        )
+        assert.is_false(p:is_alive())
+        assert.are.equal(tabs - 1, #vim.api.nvim_list_tabpages())
+        assert.are.equal(launch, vim.api.nvim_get_current_tabpage())
+        assert.are.equal("f.txt", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+    end
+
+    it("ends the session when the blank pane beside an empty panel opens a file", function()
+        local _, p = edit_stop(false)
+        assert.is_nil(shown_view(p))
+        edit_from_blank(p)
+    end)
+
+    it("ends the session when the blank pane left by a stop's last change opens a file", function()
+        local root, p = edit_stop(true)
+        git_ok(root, "checkout", "--", "h.txt")
+        p:reload()
+        helpers.settle(p)
+        assert.is_nil(shown_view(p))
+        edit_from_blank(p)
+    end)
+
+    it("keeps the session when its first change takes the blank pane", function()
+        local root, p = edit_stop(false)
+        local session_tab = vim.api.nvim_get_current_tabpage()
+        write(root .. "/h.txt", "edited\n")
+        p:reload()
+        helpers.settle(p)
+        vim.wait(50)
+        assert.is_true(p:is_alive())
+        assert.are.equal(session_tab, vim.api.nvim_get_current_tabpage())
+        assert.is_truthy(shown_view(p))
+    end)
+
     for _, case in ipairs({
         { "an empty pick", true },
         { "an edit", false, { "pick {f}", "edit {h}" } },

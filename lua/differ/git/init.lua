@@ -1148,8 +1148,11 @@ local function keeps_empty(root)
     return M.operation(root) ~= nil
 end
 
+local blank_group = vim.api.nvim_create_augroup("differ.git.blank", { clear = true })
+
 -- show an empty scratch buffer in `win`, wiped once something else takes the window,
--- with `map` bound on it
+-- with `map` bound on it. guarded like a diff window until the session's own diff
+-- replaces it (unguard_blank)
 ---@param win integer
 ---@param map differ.panel.ExtraMap
 local function blank_window(win, map)
@@ -1157,6 +1160,11 @@ local function blank_window(win, map)
     vim.bo[buf].bufhidden = "wipe"
     keymap.bind(buf, map.spec, map.fn, map.desc)
     vim.api.nvim_win_set_buf(win, buf)
+    M.guard(win, buf, { group = blank_group })
+end
+
+local function unguard_blank()
+    vim.api.nvim_clear_autocmds({ group = blank_group })
 end
 
 -- the current buffer's file when it names a path in a real directory, saved or not
@@ -1828,6 +1836,7 @@ function M.panel(opts)
         if view and view:is_open() then
             view:set_source(model, staging, source_opts)
         else
+            unguard_blank()
             view = require("differ").diff_model(model, {
                 staging = staging,
                 can_stage = stageable,
