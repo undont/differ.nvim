@@ -2272,3 +2272,140 @@ describe("help float navigate-away", function()
         assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
     end)
 end)
+
+describe("session tab splits", function()
+    local Panel = require("differ.panel")
+
+    -- a panel session over a.lua (`text_of(root)`, or a one-line change), with
+    -- elsewhere.lua (three lines) to open from it
+    ---@param text_of (fun(root: string): string)|nil
+    local function start(text_of)
+        local root = fresh_repo()
+        write(root .. "/a.lua", text_of and text_of(root) or "local x = 2\nreturn x\n")
+        write(root .. "/elsewhere.lua", "one\ntwo\nthree\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local s = {
+            root = root,
+            file = root .. "/elsewhere.lua",
+            origin_tab = vim.api.nvim_get_current_tabpage(),
+            ntabs = #vim.api.nvim_list_tabpages(),
+        }
+        git_src.panel({ open_first = true })
+        s.panel = Panel.current()
+        return s
+    end
+
+    -- the session ended and elsewhere.lua is focused in the launch tab on `line`
+    local function carried_out(s, line)
+        vim.wait(500, function()
+            return Panel.current() == nil
+        end)
+        assert.is_nil(Panel.current())
+        assert.are.equal(s.ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(s.origin_tab, vim.api.nvim_get_current_tabpage())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+        assert.are.equal(line, vim.api.nvim_win_get_cursor(0)[1])
+    end
+
+    -- the window of `kind` ("quickfix" | "loclist") in the current tab
+    local function list_win(kind)
+        for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+            if vim.fn.win_gettype(w) == kind then
+                return w
+            end
+        end
+    end
+
+    it("carries a quickfix <CR> split out with the list reopened", function()
+        local s = start()
+        vim.fn.setqflist({ { filename = s.file, lnum = 3 } })
+        vim.cmd("copen 7")
+        local wins = #vim.api.nvim_tabpage_list_wins(0)
+        vim.cmd('execute "normal \\<CR>"')
+        assert.are.equal(wins + 1, #vim.api.nvim_tabpage_list_wins(0)) -- the jump split
+        carried_out(s, 3)
+        local qf = list_win("quickfix")
+        assert.is_not_nil(qf)
+        assert.are.equal(7, vim.api.nvim_win_get_height(qf))
+        vim.cmd("cclose")
+    end)
+
+    -- the list's own window is the diff window, so the jump lands in place there
+    it("carries a location list <CR> out with the list reopened", function()
+        local s = start()
+        vim.fn.setloclist(
+            0,
+            {},
+            " ",
+            { title = "spots", items = { { filename = s.file, lnum = 2 } } }
+        )
+        vim.cmd("lopen 6")
+        vim.cmd('execute "normal \\<CR>"')
+        carried_out(s, 2)
+        local loc = list_win("loclist")
+        assert.is_not_nil(loc)
+        assert.are.equal(6, vim.api.nvim_win_get_height(loc))
+        local list = vim.fn.getloclist(0, { items = 0, title = 0 })
+        assert.are.equal("spots", list.title)
+        assert.are.equal(2, list.items[1].lnum)
+        vim.cmd("lclose")
+    end)
+
+    it("carries a location list <CR> split out with the list reopened", function()
+        local s = start()
+        vim.cmd("split") -- the list's own window, closed so the jump has to split
+        local owner = vim.api.nvim_get_current_win()
+        vim.fn.setloclist(0, {}, " ", { items = { { filename = s.file, lnum = 3 } } })
+        vim.cmd("lopen 5")
+        vim.api.nvim_win_close(owner, true)
+        local wins = #vim.api.nvim_tabpage_list_wins(0)
+        vim.cmd('execute "normal \\<CR>"')
+        assert.are.equal(wins + 1, #vim.api.nvim_tabpage_list_wins(0))
+        carried_out(s, 3)
+        local loc = list_win("loclist")
+        assert.is_not_nil(loc)
+        assert.are.equal(5, vim.api.nvim_win_get_height(loc))
+        assert.are.equal(3, vim.fn.getloclist(0)[1].lnum)
+        vim.cmd("lclose")
+    end)
+
+    it("carries :split file out", function()
+        local s = start()
+        vim.cmd.split(s.file)
+        carried_out(s, 1)
+    end)
+
+    it("carries <C-w>f out", function()
+        -- a.lua's new line is elsewhere.lua's path, for <C-w>f to open
+        local s = start(function(root)
+            return root .. "/elsewhere.lua\n"
+        end)
+        local v = require("differ.view").current()
+        local col = v.columns[1]
+        local row
+        for i, l in ipairs(vim.api.nvim_buf_get_lines(col.bufnr, 0, -1, false)) do
+            if l == s.file then
+                row = i
+            end
+        end
+        assert.is_not_nil(row)
+        vim.api.nvim_set_current_win(col.winid)
+        vim.api.nvim_win_set_cursor(col.winid, { row, 0 })
+        vim.cmd.wincmd("f")
+        carried_out(s, 1)
+    end)
+
+    it("keeps the session for df's edit window and :edit inside it", function()
+        local s = start()
+        local v = require("differ.view").current()
+        v:edit_file()
+        assert.is_truthy(v.edit_win)
+        vim.cmd.edit(s.file)
+        vim.wait(100)
+        assert.are.equal(s.panel, Panel.current())
+        assert.are.equal(s.ntabs + 1, #vim.api.nvim_list_tabpages())
+        assert.are.equal(v.edit_win, vim.api.nvim_get_current_win())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+        require("differ.git").close()
+    end)
+end)

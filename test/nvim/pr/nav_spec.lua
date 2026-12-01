@@ -658,6 +658,7 @@ describe("pr edit verbs (df/de)", function()
         local edit_buf = vim.api.nvim_win_get_buf(view.edit_win)
         assert.are_not.equal(diff_buf, edit_buf)
         assert.is_truthy(vim.api.nvim_buf_get_name(edit_buf):match("a%.txt$"))
+        vim.wait(100) -- the session tab watch runs scheduled
         -- the session + its view are the same objects, still open
         assert.are.equal(s, pr.current_session())
         assert.are.equal(view, s.view)
@@ -1585,5 +1586,55 @@ describe("pr diff gc override lifetime under a forced marker layout", function()
 
         cfg.comments.display = had
         restore()
+    end)
+end)
+
+describe("pr session tab splits", function()
+    after_each(function()
+        if pr.current_session() then
+            pr.end_session()
+        end
+    end)
+
+    -- `open(abs)` opens a three-line file from the review: the session ends and the file
+    -- lands focused in the launch tab on `line`
+    local function opens_out(open, line)
+        local launch = vim.api.nvim_get_current_tabpage()
+        local tabs = #vim.api.nvim_list_tabpages()
+        local restore = open_overview(default_responses())
+        enter_review()
+        local tmp = make_worktree_file("other.txt", "one\ntwo\nthree\n")
+        open(tmp.abs)
+        assert.is_true(vim.wait(1000, function()
+            return pr.current_session() == nil
+        end))
+        assert.are.equal(tabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(launch, vim.api.nvim_get_current_tabpage())
+        assert.are.equal(
+            vim.fn.resolve(tmp.abs),
+            vim.fn.resolve(vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()))
+        )
+        assert.are.equal(line, vim.api.nvim_win_get_cursor(0)[1])
+        tmp.cleanup()
+        restore()
+    end
+
+    it("carries :split file out of the review", function()
+        opens_out(function(abs)
+            vim.cmd.split(vim.fn.fnameescape(abs))
+        end, 1)
+    end)
+
+    it("carries a quickfix <CR> split out with the list reopened", function()
+        opens_out(function(abs)
+            vim.fn.setqflist({ { filename = abs, lnum = 2 } })
+            vim.cmd("copen 4")
+            vim.cmd('execute "normal \\<CR>"')
+        end, 2)
+        local qf = vim.fn.getqflist({ winid = 0 }).winid
+        assert.are_not.equal(0, qf)
+        assert.are.equal(vim.api.nvim_get_current_tabpage(), vim.api.nvim_win_get_tabpage(qf))
+        assert.are.equal(4, vim.api.nvim_win_get_height(qf))
+        vim.cmd("cclose")
     end)
 end)

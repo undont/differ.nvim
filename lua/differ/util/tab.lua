@@ -12,6 +12,7 @@ local M = {}
 function M.open_session()
     local return_tab = vim.api.nvim_get_current_tabpage()
     vim.cmd("tab split")
+    require("differ.git").watch_session_tabs()
     return return_tab, vim.api.nvim_get_current_tabpage()
 end
 

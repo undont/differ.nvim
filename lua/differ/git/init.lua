@@ -2451,6 +2451,7 @@ end
 ---@param opts { group?: integer, on_away?: fun(foreign: integer) }
 function M.guard(win, buf, opts)
     local tab = vim.api.nvim_win_get_tabpage(win)
+    M.exempt(win)
     local on_away = opts.on_away
         or function(foreign)
             M.navigate_away(foreign, nil, tab)
@@ -2468,6 +2469,77 @@ function M.guard(win, buf, opts)
                 if foreign ~= buf and vim.api.nvim_buf_is_valid(foreign) then
                     on_away(foreign)
                 end
+            end)
+        end,
+    })
+end
+
+-- leave `win` to the session: the session tab watch never carries a file out of it
+---@param win integer
+function M.exempt(win)
+    vim.w[win].differ_exempt = true
+end
+
+-- the quickfix or location list a jump came off in list window `src`, to reopen
+---@param src integer
+---@return { height: integer, loc: table|nil }|nil
+local function list_from(src)
+    if not vim.api.nvim_win_is_valid(src) then
+        return nil
+    end
+    local kind = vim.fn.win_gettype(src)
+    local height = vim.api.nvim_win_get_height(src)
+    if kind == "quickfix" then
+        return { height = height }
+    end
+    if kind == "loclist" then
+        local loc = vim.fn.getloclist(src, { items = 0, title = 0, idx = 0, context = 0 })
+        return { height = height, loc = loc }
+    end
+    return nil
+end
+
+-- reopen `list` beside the current window, leaving focus on that window
+---@param list { height: integer, loc: table|nil }
+local function reopen_list(list)
+    if list.loc then
+        vim.fn.setloclist(0, {}, " ", list.loc)
+        vim.cmd("lopen " .. list.height)
+    else
+        vim.cmd("copen " .. list.height)
+    end
+    vim.cmd.wincmd("p")
+end
+
+-- a real file arrived in `win` in session tab `tab` outside the session's own windows
+-- (a split off a list, :split file, <C-w>f): end the session and carry the file out
+---@param win integer
+---@param tab integer
+local function carry_out(win, tab)
+    if not vim.api.nvim_win_is_valid(win) or vim.w[win].differ_exempt then
+        return
+    end
+    if vim.fn.win_gettype(win) ~= "" then
+        return
+    end
+    local buf = vim.api.nvim_win_get_buf(win)
+    if vim.bo[buf].buftype ~= "" then
+        return
+    end
+    M.navigate_away(buf, nil, tab)
+end
+
+-- watch every session tab for a real file opened outside the session's own windows.
+-- BufWinEnter fires before the session exempts a window it is filling, hence the schedule
+function M.watch_session_tabs()
+    vim.api.nvim_create_autocmd("BufWinEnter", {
+        group = vim.api.nvim_create_augroup("differ.git.watch", { clear = true }),
+        desc = "differ: carry a file opened in a session tab out of the session",
+        callback = function()
+            local win = vim.api.nvim_get_current_win()
+            local tab = vim.api.nvim_win_get_tabpage(win)
+            vim.schedule(function()
+                carry_out(win, tab)
             end)
         end,
     })
@@ -2492,6 +2564,13 @@ function M.navigate_away(repurposed, fallback_view, tab)
         return
     end
     local return_tab = session.return_tab
+    -- a jump that focused the buffer keeps its cursor, and the list it came off
+    local cursor, list
+    local win = vim.api.nvim_get_current_win()
+    if repurposed and vim.api.nvim_win_get_buf(win) == repurposed then
+        cursor = vim.api.nvim_win_get_cursor(win)
+        list = list_from(vim.fn.win_getid(vim.fn.winnr("#")))
+    end
     session.close() -- cascades to the diff view + the session tab
     if
         repurposed
@@ -2502,6 +2581,12 @@ function M.navigate_away(repurposed, fallback_view, tab)
             vim.api.nvim_set_current_tabpage(return_tab)
         end
         vim.api.nvim_set_current_buf(repurposed)
+        if cursor then
+            vim.api.nvim_win_set_cursor(0, cursor)
+        end
+        if list then
+            reopen_list(list)
+        end
     end
 end
 

@@ -531,6 +531,48 @@ describe("history navigate-away", function()
         assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
     end
 
+    -- `open(root, h)` opens elsewhere.lua (three lines) from the session tab: the session
+    -- ends and the file lands focused in the launch tab on `line`
+    local function opens_out(open, line)
+        local root = repo_with_history()
+        write(root .. "/elsewhere.lua", "one\ntwo\nthree\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local origin_tab = vim.api.nvim_get_current_tabpage()
+        local ntabs = #vim.api.nvim_list_tabpages()
+
+        git_src.history({})
+        open(root, History.current())
+        vim.wait(500, function()
+            return History.current() == nil
+        end)
+        assert.is_nil(History.current())
+        assert.are.equal(ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(origin_tab, vim.api.nvim_get_current_tabpage())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+        assert.are.equal(line, vim.api.nvim_win_get_cursor(0)[1])
+    end
+
+    it("carries :split file out of the log window", function()
+        opens_out(function(root, h)
+            vim.api.nvim_set_current_win(h.winid)
+            vim.cmd.split(root .. "/elsewhere.lua")
+        end, 1)
+    end)
+
+    it("carries a quickfix <CR> out with the list reopened", function()
+        opens_out(function(root, h)
+            vim.api.nvim_set_current_win(h.winid)
+            vim.fn.setqflist({ { filename = root .. "/elsewhere.lua", lnum = 3 } })
+            vim.cmd("copen 5")
+            vim.cmd('execute "normal \\<CR>"')
+        end, 3)
+        local qf = vim.fn.getqflist({ winid = 0 }).winid
+        assert.are_not.equal(0, qf)
+        assert.are.equal(vim.api.nvim_get_current_tabpage(), vim.api.nvim_win_get_tabpage(qf))
+        assert.are.equal(5, vim.api.nvim_win_get_height(qf))
+        vim.cmd("cclose")
+    end)
+
     it("carries the file out when navigated into the log window", function()
         carries_out(function(h)
             return h.winid

@@ -2416,6 +2416,7 @@ function View:_open_edit_window(abs, target, tcol, anchor_win)
         end
         vim.cmd("rightbelow split")
         local win = vim.api.nvim_get_current_win()
+        require("differ.git").exempt(win)
         self.edit_win = win
         -- grouped, not a bare `once`: a window the user never closes would otherwise
         -- leave an autocmd nothing can reach to remove
