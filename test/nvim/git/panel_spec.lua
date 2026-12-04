@@ -2277,12 +2277,14 @@ describe("session tab splits", function()
     local Panel = require("differ.panel")
 
     -- a panel session over a.lua (`text_of(root)`, or a one-line change), with
-    -- elsewhere.lua (three lines) to open from it
+    -- elsewhere.lua (three lines) to open from it. the launch window shows elsewhere.lua
+    -- on line 1 first, so its own wininfo would put a carried-out file back there
     ---@param text_of (fun(root: string): string)|nil
     local function start(text_of)
         local root = fresh_repo()
         write(root .. "/a.lua", text_of and text_of(root) or "local x = 2\nreturn x\n")
         write(root .. "/elsewhere.lua", "one\ntwo\nthree\n")
+        vim.cmd.edit(root .. "/elsewhere.lua")
         vim.cmd.edit(root .. "/a.lua")
         local s = {
             root = root,
@@ -2324,9 +2326,7 @@ describe("session tab splits", function()
         vim.cmd('execute "normal \\<CR>"')
         assert.are.equal(wins + 1, #vim.api.nvim_tabpage_list_wins(0)) -- the jump split
         carried_out(s, 3)
-        local qf = list_win("quickfix")
-        assert.is_not_nil(qf)
-        assert.are.equal(7, vim.api.nvim_win_get_height(qf))
+        assert.are.equal(7, vim.api.nvim_win_get_height(list_win("quickfix")))
         vim.cmd("cclose")
     end)
 
@@ -2342,31 +2342,41 @@ describe("session tab splits", function()
         vim.cmd("lopen 6")
         vim.cmd('execute "normal \\<CR>"')
         carried_out(s, 2)
-        local loc = list_win("loclist")
-        assert.is_not_nil(loc)
-        assert.are.equal(6, vim.api.nvim_win_get_height(loc))
+        assert.are.equal(6, vim.api.nvim_win_get_height(list_win("loclist")))
         local list = vim.fn.getloclist(0, { items = 0, title = 0 })
         assert.are.equal("spots", list.title)
         assert.are.equal(2, list.items[1].lnum)
         vim.cmd("lclose")
     end)
 
-    it("carries a location list <CR> split out with the list reopened", function()
+    -- the match lands in the diff window in place, then copen focuses the list
+    it("carries :vimgrep then :copen out on the first match with the list reopened", function()
         local s = start()
-        vim.cmd("split") -- the list's own window, closed so the jump has to split
-        local owner = vim.api.nvim_get_current_win()
-        vim.fn.setloclist(0, {}, " ", { items = { { filename = s.file, lnum = 3 } } })
-        vim.cmd("lopen 5")
-        vim.api.nvim_win_close(owner, true)
-        local wins = #vim.api.nvim_tabpage_list_wins(0)
-        vim.cmd('execute "normal \\<CR>"')
-        assert.are.equal(wins + 1, #vim.api.nvim_tabpage_list_wins(0))
+        vim.cmd("vimgrep /three/ " .. vim.fn.fnameescape(s.file) .. " | copen 7")
+        assert.are.equal("quickfix", vim.fn.win_gettype())
         carried_out(s, 3)
-        local loc = list_win("loclist")
-        assert.is_not_nil(loc)
-        assert.are.equal(5, vim.api.nvim_win_get_height(loc))
-        assert.are.equal(3, vim.fn.getloclist(0)[1].lnum)
-        vim.cmd("lclose")
+        assert.are.equal(7, vim.api.nvim_win_get_height(list_win("quickfix")))
+        vim.cmd("cclose")
+    end)
+
+    it("leaves the launch window's own location list alone", function()
+        vim.cmd("enew")
+        vim.fn.setloclist(0, {}, " ", { title = "mine", items = { { filename = "x", lnum = 9 } } })
+        local s = start()
+        vim.fn.setloclist(
+            0,
+            {},
+            " ",
+            { title = "spots", items = { { filename = s.file, lnum = 2 } } }
+        )
+        vim.cmd("lopen 6")
+        vim.cmd('execute "normal \\<CR>"')
+        carried_out(s, 2)
+        assert.is_nil(list_win("loclist"))
+        local list = vim.fn.getloclist(0, { items = 0, title = 0 })
+        assert.are.equal("mine", list.title)
+        assert.are.equal(9, list.items[1].lnum)
+        vim.fn.setloclist(0, {}, "f")
     end)
 
     it("carries :split file out", function()

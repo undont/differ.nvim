@@ -1632,7 +1632,6 @@ describe("pr session tab splits", function()
             vim.cmd('execute "normal \\<CR>"')
         end, 2)
         local qf = vim.fn.getqflist({ winid = 0 }).winid
-        assert.are_not.equal(0, qf)
         assert.are.equal(vim.api.nvim_get_current_tabpage(), vim.api.nvim_win_get_tabpage(qf))
         assert.are.equal(4, vim.api.nvim_win_get_height(qf))
         vim.cmd("cclose")

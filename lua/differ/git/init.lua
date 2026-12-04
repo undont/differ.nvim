@@ -2480,35 +2480,65 @@ function M.exempt(win)
     vim.w[win].differ_exempt = true
 end
 
--- the quickfix or location list a jump came off in list window `src`, to reopen
----@param src integer
----@return { height: integer, loc: table|nil }|nil
-local function list_from(src)
-    if not vim.api.nvim_win_is_valid(src) then
+-- the cursor of the window in `tab` holding `buf`, the current window first
+---@param tab integer
+---@param buf integer
+---@return integer[]|nil
+local function cursor_in(tab, buf)
+    if not vim.api.nvim_tabpage_is_valid(tab) then
         return nil
     end
-    local kind = vim.fn.win_gettype(src)
-    local height = vim.api.nvim_win_get_height(src)
-    if kind == "quickfix" then
-        return { height = height }
+    local current = vim.api.nvim_get_current_win()
+    if
+        vim.api.nvim_win_get_tabpage(current) == tab
+        and vim.api.nvim_win_get_buf(current) == buf
+    then
+        return vim.api.nvim_win_get_cursor(current)
     end
-    if kind == "loclist" then
-        local loc = vim.fn.getloclist(src, { items = 0, title = 0, idx = 0, context = 0 })
-        return { height = height, loc = loc }
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+        if vim.api.nvim_win_get_buf(win) == buf then
+            return vim.api.nvim_win_get_cursor(win)
+        end
     end
     return nil
 end
 
--- reopen `list` beside the current window, leaving focus on that window
----@param list { height: integer, loc: table|nil }
-local function reopen_list(list)
-    if list.loc then
-        vim.fn.setloclist(0, {}, " ", list.loc)
-        vim.cmd("lopen " .. list.height)
-    else
-        vim.cmd("copen " .. list.height)
+-- the quickfix height and the location list showing in `tab`'s list windows
+---@param tab integer
+---@return { qf: integer|nil, loc: { height: integer, what: table }|nil }
+local function lists_in(tab)
+    local lists = {}
+    if not vim.api.nvim_tabpage_is_valid(tab) then
+        return lists
     end
-    vim.cmd.wincmd("p")
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+        local kind = vim.fn.win_gettype(win)
+        if kind == "quickfix" then
+            lists.qf = vim.api.nvim_win_get_height(win)
+        elseif kind == "loclist" and not lists.loc then
+            lists.loc = {
+                height = vim.api.nvim_win_get_height(win),
+                what = vim.fn.getloclist(win, { items = 0, title = 0, idx = 0, context = 0 }),
+            }
+        end
+    end
+    return lists
+end
+
+-- reopen `lists` beside the current window and keep focus on it. a location list is
+-- copied only onto a window without one of its own
+---@param lists { qf: integer|nil, loc: { height: integer, what: table }|nil }
+local function reopen_lists(lists)
+    local win = vim.api.nvim_get_current_win()
+    if lists.qf then
+        vim.cmd("copen " .. lists.qf)
+        vim.api.nvim_set_current_win(win)
+    end
+    if lists.loc and vim.fn.getloclist(win, { size = 0 }).size == 0 then
+        vim.fn.setloclist(win, {}, " ", lists.loc.what)
+        vim.cmd("lopen " .. lists.loc.height)
+        vim.api.nvim_set_current_win(win)
+    end
 end
 
 -- a real file arrived in `win` in session tab `tab` outside the session's own windows
@@ -2554,7 +2584,8 @@ end
 ---@param fallback_view differ.View|nil  a diff view to close when no session carries out
 ---@param tab integer|nil  the session's tab, the current one when nil
 function M.navigate_away(repurposed, fallback_view, tab)
-    local session = session_in_tab(tab or vim.api.nvim_get_current_tabpage())
+    tab = tab or vim.api.nvim_get_current_tabpage()
+    local session = session_in_tab(tab)
     if not (session and session.close) then
         -- the _discard guard leaves the navigated window in place, so there's nothing
         -- to carry out
@@ -2564,13 +2595,12 @@ function M.navigate_away(repurposed, fallback_view, tab)
         return
     end
     local return_tab = session.return_tab
-    -- a jump that focused the buffer keeps its cursor, and the list it came off
-    local cursor, list
-    local win = vim.api.nvim_get_current_win()
-    if repurposed and vim.api.nvim_win_get_buf(win) == repurposed then
-        cursor = vim.api.nvim_win_get_cursor(win)
-        list = list_from(vim.fn.win_getid(vim.fn.winnr("#")))
+    -- a jump keeps its line: `:vimgrep | copen` focuses the list before this runs
+    local cursor = nil
+    if repurposed then
+        cursor = cursor_in(tab, repurposed)
     end
+    local lists = lists_in(tab)
     session.close() -- cascades to the diff view + the session tab
     if
         repurposed
@@ -2584,9 +2614,7 @@ function M.navigate_away(repurposed, fallback_view, tab)
         if cursor then
             vim.api.nvim_win_set_cursor(0, cursor)
         end
-        if list then
-            reopen_list(list)
-        end
+        reopen_lists(lists)
     end
 end
 

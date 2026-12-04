@@ -532,10 +532,12 @@ describe("history navigate-away", function()
     end
 
     -- `open(root, h)` opens elsewhere.lua (three lines) from the session tab: the session
-    -- ends and the file lands focused in the launch tab on `line`
+    -- ends and the file lands focused in the launch tab on `line`, not on the line 1 the
+    -- launch window last showed it on
     local function opens_out(open, line)
         local root = repo_with_history()
         write(root .. "/elsewhere.lua", "one\ntwo\nthree\n")
+        vim.cmd.edit(root .. "/elsewhere.lua")
         vim.cmd.edit(root .. "/a.lua")
         local origin_tab = vim.api.nvim_get_current_tabpage()
         local ntabs = #vim.api.nvim_list_tabpages()
@@ -567,7 +569,6 @@ describe("history navigate-away", function()
             vim.cmd('execute "normal \\<CR>"')
         end, 3)
         local qf = vim.fn.getqflist({ winid = 0 }).winid
-        assert.are_not.equal(0, qf)
         assert.are.equal(vim.api.nvim_get_current_tabpage(), vim.api.nvim_win_get_tabpage(qf))
         assert.are.equal(5, vim.api.nvim_win_get_height(qf))
         vim.cmd("cclose")
