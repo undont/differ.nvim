@@ -2419,3 +2419,55 @@ describe("session tab splits", function()
         require("differ.git").close()
     end)
 end)
+
+describe("session launch window", function()
+    local Panel = require("differ.panel")
+
+    -- a panel session over a.lua launched from the window `focus` leaves current;
+    -- the session tab holds only the panel and the diff, both plain windows
+    ---@param focus fun(root: string)
+    local function launches_plain(focus)
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        vim.cmd.edit(root .. "/a.lua")
+        focus(root)
+        -- a list window has no file to resolve the repo from
+        git_src.panel({ open_first = true, root = root })
+        local p = Panel.current()
+        local wins = vim.api.nvim_tabpage_list_wins(0)
+        local types = vim.tbl_map(vim.fn.win_gettype, wins)
+        assert.are.same({ "", "" }, types)
+        assert.is_true(vim.tbl_contains(wins, p.winid))
+        assert.is_true(vim.tbl_contains(wins, p.origin_win))
+        assert.matches(
+            "differ://",
+            vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(p.origin_win))
+        )
+        require("differ.git").close()
+        vim.cmd("silent! cclose | silent! lclose | silent! pclose")
+    end
+
+    it("starts on a plain window from a quickfix window", function()
+        launches_plain(function(root)
+            vim.fn.setqflist({ { filename = root .. "/a.lua", lnum = 1 } })
+            vim.cmd("copen")
+            assert.are.equal("quickfix", vim.fn.win_gettype())
+        end)
+    end)
+
+    it("starts on a plain window from a location list window", function()
+        launches_plain(function(root)
+            vim.fn.setloclist(0, { { filename = root .. "/a.lua", lnum = 1 } })
+            vim.cmd("lopen")
+            assert.are.equal("loclist", vim.fn.win_gettype())
+        end)
+    end)
+
+    it("starts on the preview window's copy as from a file", function()
+        launches_plain(function(root)
+            vim.cmd.pedit(root .. "/a.lua")
+            vim.cmd.wincmd("P")
+            assert.is_true(vim.wo.previewwindow)
+        end)
+    end)
+end)
