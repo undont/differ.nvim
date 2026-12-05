@@ -2196,7 +2196,7 @@ describe(":Differ panel (zero-hunk entries)", function()
         local name = vim.api.nvim_buf_get_name(shown)
         p:close()
         assert.are_not.equal(origin_buf, shown)
-        assert.are.equal("", name)
+        assert.are.equal("differ://blank", name)
     end)
 end)
 

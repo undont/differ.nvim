@@ -1225,7 +1225,7 @@ describe(":Differ continue", function()
         local _, p = edit_stop(false)
         local view, buf = shown_view(p)
         assert.is_nil(view)
-        assert.are.equal("", vim.api.nvim_buf_get_name(buf))
+        assert.are.equal("differ://blank", vim.api.nvim_buf_get_name(buf))
         assert.are.same({ "" }, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
     end)
 
@@ -1264,12 +1264,15 @@ describe(":Differ continue", function()
         assert.are.equal("rebase options", assert(press_commit_key()).prompt)
     end)
 
-    -- `:edit f.txt` in the blank pane; the session should carry f.txt out to its launch tab
+    -- `:edit h.txt` in the blank pane; the session should carry h.txt out to its launch tab
     local function edit_from_blank(p)
         local tabs = #vim.api.nvim_list_tabpages()
         local launch = p.return_tab
+        local path = p.root .. "/h.txt"
+        -- unloaded, so `:edit` would reuse an unnamed pane buffer rather than switch to it
+        assert.is_nil(require("differ.util.buf").find(path))
         vim.api.nvim_set_current_win(p.origin_win)
-        vim.cmd.edit(vim.fn.fnameescape(p.root .. "/f.txt"))
+        vim.cmd.edit(vim.fn.fnameescape(path))
         assert(
             vim.wait(1000, function()
                 return require("differ.panel").current() == nil
@@ -1279,7 +1282,7 @@ describe(":Differ continue", function()
         assert.is_false(p:is_alive())
         assert.are.equal(tabs - 1, #vim.api.nvim_list_tabpages())
         assert.are.equal(launch, vim.api.nvim_get_current_tabpage())
-        assert.are.equal("f.txt", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+        assert.are.equal("h.txt", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
     end
 
     it("ends the session when the blank pane beside an empty panel opens a file", function()

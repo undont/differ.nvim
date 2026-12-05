@@ -1158,6 +1158,10 @@ local blank_group = vim.api.nvim_create_augroup("differ.git.blank", { clear = tr
 local function blank_window(win, map)
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"
+    -- `:edit` reuses an empty unnamed buffer in place, so the guard would never see it leave
+    if not pcall(vim.api.nvim_buf_set_name, buf, "differ://blank") then
+        pcall(vim.api.nvim_buf_set_name, buf, "differ://blank#" .. buf)
+    end
     keymap.bind(buf, map.spec, map.fn, map.desc)
     vim.api.nvim_win_set_buf(win, buf)
     M.guard(win, buf, { group = blank_group })
