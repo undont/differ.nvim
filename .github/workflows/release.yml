@@ -6,10 +6,12 @@ name: Release
 #   feat: / fix:     -> patch (0.0.x)
 #   anything else    -> no release
 # or trigger manually from the Actions tab with an explicit version (e.g. v0.1.0).
-# the sidecar is built on install (lazy `build` hook), so releases ship no binaries,
-# just a tag for lazy.nvim `version=` pinning. lazy's update changelog comes from the
-# commit messages (hence the prefixes); these generated notes are only for the GitHub
-# Releases page, and CHANGELOG.md is hand-maintained.
+# these `v*` releases ship no binaries, just a tag for lazy.nvim `version=` pinning. the
+# prebuilt sidecar goes out as a separate `sidecar-<hash>` release (sidecar.yml), so both
+# the version bump and the generated notes start from the last `v*` tag, never one of
+# those. lazy's update changelog comes from the commit messages (hence the prefixes);
+# these generated notes are only for the GitHub Releases page, and CHANGELOG.md is
+# hand-maintained.
 
 on:
   push:
@@ -58,7 +60,7 @@ jobs:
               echo "should_release=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
+            LATEST=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo "v0.0.0")
             V=${LATEST#v}
             MAJOR=${V%%.*}; REST=${V#*.}; MINOR=${REST%%.*}; PATCH=${REST#*.}
             case "$BUMP" in
@@ -85,6 +87,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          PREV=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
           git tag -a "$NEW_TAG" -m "Release $NEW_TAG"
           git push origin "$NEW_TAG"
-          gh release create "$NEW_TAG" --title "$NEW_TAG" --generate-notes
+          gh release create "$NEW_TAG" --title "$NEW_TAG" --generate-notes ${PREV:+--notes-start-tag "$PREV"}

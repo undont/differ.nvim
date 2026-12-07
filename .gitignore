@@ -1,5 +1,6 @@
 /differ-sidecar
 /bin/
+/dist/
 *.o
 .luarc.local.json
 /.plans

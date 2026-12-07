@@ -50,7 +50,7 @@ LUACHECK_BIN     := $(LUACHECK_DIR)/bin/luacheck
 
 .PHONY: help \
 	lua-test lua-test-unit lua-test-nvim lua-fuzz lua-lint lua-luacheck lua-typecheck lua-fmt lua-fmt-check \
-	sidecar-hash go-build demo-build go-test go-vet go-lint go-fmt go-fmt-check gql-validate \
+	sidecar-hash sidecar-dist go-build demo-build go-test go-vet go-lint go-fmt go-fmt-check gql-validate \
 	test lint fmt fmt-check check clean \
 	vimdoc \
 	demo demo-fixtures
@@ -162,6 +162,27 @@ go-build: sidecar-hash ## Build the differ-sidecar binary into bin/
 	@$(INFO) "Building $(GO_BIN) ($(GO_VERSION))"
 	@CGO_ENABLED=0 go build -ldflags "$(GO_LDFLAGS)" -o $(GO_BIN) $(GO_PKG)
 	@$(OK) "Built $(GO_BIN)"
+
+SIDECAR_DIST      := dist
+SIDECAR_PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+
+# the sidecar-<hash> release assets, stamped with the hash so the hello handshake names
+# the release it came from. sidecar.yml uploads this directory as is
+sidecar-dist: sidecar-hash ## Cross-compile the release binaries + checksums.txt into dist/
+	@set -eo pipefail; \
+	hash=$$(sed -n 's/^return "\(.*\)"$$/\1/p' $(SIDECAR_HASH_FILE)); \
+	test -n "$$hash"; \
+	rm -rf $(SIDECAR_DIST) && mkdir -p $(SIDECAR_DIST); \
+	for platform in $(SIDECAR_PLATFORMS); do \
+		os=$${platform%/*}; arch=$${platform#*/}; \
+		$(INFO) "Building differ-sidecar-$$os-$$arch ($$hash)"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
+			-ldflags "-X github.com/undont/differ.nvim/internal/protocol.Binary=$$hash" \
+			-o $(SIDECAR_DIST)/differ-sidecar-$$os-$$arch $(GO_PKG); \
+	done; \
+	sha="sha256sum"; command -v sha256sum >/dev/null 2>&1 || sha="shasum -a 256"; \
+	(cd $(SIDECAR_DIST) && $$sha differ-sidecar-* > checksums.txt)
+	@$(OK) "Built $(SIDECAR_DIST)/"
 
 # the demo's fixture sidecar compiles against internal/github, so a type change there can
 # break it. `./...` never expands into a dot-directory, so it needs the explicit path
@@ -290,7 +311,7 @@ fmt-check: lua-fmt-check go-fmt-check ## Verify formatting across the codebase
 check: sidecar-hash fmt-check lint lua-typecheck go-vet demo-build test ## Run the full quality gate
 
 clean: ## Remove build artefacts
-	@rm -rf bin differ-sidecar
+	@rm -rf bin differ-sidecar $(SIDECAR_DIST)
 	@$(OK) "Cleaned"
 
 # ──────────────────────────────────────────────────────────────────────────────
