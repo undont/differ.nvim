@@ -2405,6 +2405,50 @@ describe("session tab splits", function()
         carried_out(s, 1)
     end)
 
+    -- the split holds `msg` and the session is still open
+    local function kept(s, msg)
+        vim.wait(100)
+        assert.are.equal(s.panel, Panel.current())
+        assert.are.equal(s.ntabs + 1, #vim.api.nvim_list_tabpages())
+        assert.are.equal(vim.uv.fs_realpath(msg), vim.uv.fs_realpath(vim.api.nvim_buf_get_name(0)))
+        require("differ.git").close()
+    end
+
+    it("keeps a :split onto the repo's COMMIT_EDITMSG in the session", function()
+        local s = start()
+        local msg = s.root .. "/.git/COMMIT_EDITMSG"
+        write(msg, "message\n")
+        vim.cmd.split(msg)
+        vim.bo.bufhidden = "wipe"
+        kept(s, msg)
+    end)
+
+    it("keeps a :split onto a linked worktree's COMMIT_EDITMSG in the session", function()
+        local main = fresh_repo()
+        local root = vim.fn.tempname()
+        git(main, "worktree", "add", "-q", root)
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local s = { ntabs = #vim.api.nvim_list_tabpages() }
+        git_src.panel({ open_first = true })
+        s.panel = Panel.current()
+        local msg = vim.trim(git(root, "rev-parse", "--absolute-git-dir")) .. "/COMMIT_EDITMSG"
+        write(msg, "message\n")
+        vim.cmd.split(msg)
+        kept(s, msg)
+    end)
+
+    it("carries a split whose buffer wipes on hide out intact", function()
+        local s = start()
+        vim.cmd.split(s.file)
+        local buf = vim.api.nvim_get_current_buf()
+        vim.bo[buf].bufhidden = "wipe"
+        carried_out(s, 1)
+        assert.are.equal(buf, vim.api.nvim_get_current_buf())
+        assert.are.equal("wipe", vim.bo[buf].bufhidden)
+        vim.bo[buf].bufhidden = ""
+    end)
+
     it("keeps the session for df's edit window and :edit inside it", function()
         local s = start()
         local v = require("differ.view").current()

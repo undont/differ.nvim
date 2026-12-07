@@ -2545,6 +2545,26 @@ local function reopen_lists(lists)
     end
 end
 
+-- is `buf` a file in the git dir of the session in `tab`? git hands its editor those
+-- (COMMIT_EDITMSG, git-rebase-todo, ...), and a linked worktree's git dir holds its own
+---@param buf integer
+---@param tab integer
+---@return boolean
+local function in_git_dir(buf, tab)
+    local session = session_in_tab(tab)
+    if not (session and session.root) then
+        return false
+    end
+    local git_dir = M.git_dir(session.root)
+    if not git_dir then
+        return false
+    end
+    local name = vim.api.nvim_buf_get_name(buf)
+    -- git reports the dir symlink-resolved
+    local path = (vim.uv or vim.loop).fs_realpath(name) or vim.fs.normalize(name)
+    return vim.startswith(path, git_dir .. "/")
+end
+
 -- a real file arrived in `win` in session tab `tab` outside the session's own windows
 -- (a split off a list, :split file, <C-w>f): end the session and carry the file out
 ---@param win integer
@@ -2557,7 +2577,7 @@ local function carry_out(win, tab)
         return
     end
     local buf = vim.api.nvim_win_get_buf(win)
-    if vim.bo[buf].buftype ~= "" then
+    if vim.bo[buf].buftype ~= "" or in_git_dir(buf, tab) then
         return
     end
     M.navigate_away(buf, nil, tab)
@@ -2605,12 +2625,17 @@ function M.navigate_away(repurposed, fallback_view, tab)
         cursor = cursor_in(tab, repurposed)
     end
     local lists = lists_in(tab)
+    -- closing the session tab hides the buffer, which would destroy it before it's re-homed
+    local bufhidden = nil
+    if repurposed and vim.api.nvim_buf_is_valid(repurposed) then
+        bufhidden = vim.bo[repurposed].bufhidden
+        vim.bo[repurposed].bufhidden = "hide"
+    end
     session.close() -- cascades to the diff view + the session tab
-    if
-        repurposed
-        and vim.api.nvim_buf_is_valid(repurposed)
-        and #vim.fn.win_findbuf(repurposed) == 0
-    then
+    if not (repurposed and vim.api.nvim_buf_is_valid(repurposed)) then
+        return
+    end
+    if #vim.fn.win_findbuf(repurposed) == 0 then
         if return_tab and vim.api.nvim_tabpage_is_valid(return_tab) then
             vim.api.nvim_set_current_tabpage(return_tab)
         end
@@ -2620,6 +2645,7 @@ function M.navigate_away(repurposed, fallback_view, tab)
         end
         reopen_lists(lists)
     end
+    vim.bo[repurposed].bufhidden = bufhidden
 end
 
 -- :Differ close: tear down the whole local session: the panel (which closes the
