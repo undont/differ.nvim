@@ -56,3 +56,25 @@ func TestSetFileViewedUnmarks(t *testing.T) {
 		t.Errorf("viewed state = %q, want UNVIEWED", res.ViewedState)
 	}
 }
+
+func TestPRNodeIDIsLookedUpOncePerPR(t *testing.T) {
+	var lookups, marks int
+	c := newClient(func(r *http.Request) (*http.Response, error) {
+		body := string(readBody(t, r))
+		if strings.Contains(body, "PRNodeID") {
+			lookups++
+			return resp(200, `{"data":{"repository":{"pullRequest":{"id":"PR_NODE"}}}}`, nil), nil
+		}
+		marks++
+		return resp(200, `{"data":{"markFileAsViewed":{"clientMutationId":null}}}`, nil), nil
+	})
+	ctx := context.Background()
+	for _, n := range []int{3, 3, 4} {
+		if _, err := c.SetFileViewed(ctx, "o", "r", n, "a.go", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if lookups != 2 || marks != 3 {
+		t.Errorf("want one lookup per PR (2) and 3 marks, got %d lookups, %d marks", lookups, marks)
+	}
+}
