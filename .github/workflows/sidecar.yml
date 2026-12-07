@@ -16,6 +16,8 @@ on:
       - lua/differ/sidecar/hash.lua
       - Makefile
       - .github/workflows/sidecar.yml
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -30,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Check the committed hash
         id: hash
@@ -88,9 +92,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.hash.outputs.tag }}
+          TARGET: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           gh release create "$TAG" dist/* \
-            --target "$GITHUB_SHA" \
+            --target "$TARGET" \
             --title "$TAG" \
-            --notes "prebuilt differ-sidecar for the go sources hashed as ${TAG#sidecar-}, built from $GITHUB_SHA by the sidecar workflow" \
+            --notes "prebuilt differ-sidecar for the go sources hashed as ${TAG#sidecar-}, built from $TARGET by the sidecar workflow" \
             --latest=false
