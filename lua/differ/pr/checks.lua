@@ -3,8 +3,9 @@
 -- vim.ui.open. no rerun/dispatch (reserved); the sidecar fetch is the only I/O
 
 local client = require("differ.pr.client")
-local set_wo = require("differ.util.win").set_local
-local open_centred = require("differ.util.win").open_centred
+local win_util = require("differ.util.win")
+local set_wo = win_util.set_local
+local open_centred = win_util.open_centred
 
 local M = {}
 
@@ -114,10 +115,12 @@ local function render(checks)
         (rollup ~= nil and rollup ~= "") and rollup or "no rollup"
     )
     local height = math.min(#lines, math.max(1, vim.o.lines - 6))
+    local origin = vim.api.nvim_get_current_win()
     local win = open_centred(buf, width + 1, height, {
         title = title,
         title_pos = "center",
     })
+    win_util.hand_off(win, buf, origin)
     set_wo(win, "cursorline", true)
     set_wo(win, "cursorlineopt", "line")
 

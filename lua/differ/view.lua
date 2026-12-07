@@ -2416,6 +2416,7 @@ function View:_open_edit_window(abs, target, tcol, anchor_win)
         end
         vim.cmd("rightbelow split")
         local win = vim.api.nvim_get_current_win()
+        require("differ.git").exempt(win)
         self.edit_win = win
         -- grouped, not a bare `once`: a window the user never closes would otherwise
         -- leave an autocmd nothing can reach to remove
@@ -2508,77 +2509,87 @@ function View:_release_edit_window()
 end
 
 -- the diff buffer is the session anchor: when it leaves its window the whole session
--- ends, so there's never a live state without the diff on screen. guarding the buffer
--- (BufWinLeave) not the window catches both `:q` and a swap-in-place (a picker / :edit
--- loading another file into the diff window). re-armed after every relayout since the
--- buffers are recreated
+-- ends, so there's never a live state without the diff on screen. each column's window
+-- is guarded against a swap-in-place (a picker / :edit loading another file into it)
+-- and a close (`:q`). re-armed after every relayout since the windows change
 function View:_arm_close_guard()
     armed_view = self -- this view now owns the close-teardown; supersede any prior one
-    self._close_group =
-        vim.api.nvim_create_augroup("differ.viewclose." .. self.id, { clear = true })
+    local group = vim.api.nvim_create_augroup("differ.viewclose." .. self.id, { clear = true })
+    self._close_group = group
     for _, col in ipairs(self.columns) do
-        if col.bufnr and vim.api.nvim_buf_is_valid(col.bufnr) then
-            vim.api.nvim_create_autocmd("BufWinLeave", {
-                group = self._close_group,
-                buffer = col.bufnr,
+        local win = col.winid
+        if
+            col.bufnr
+            and vim.api.nvim_buf_is_valid(col.bufnr)
+            and win
+            and vim.api.nvim_win_is_valid(win)
+        then
+            local tab = vim.api.nvim_win_get_tabpage(win)
+            require("differ.git").guard(win, col.bufnr, {
+                group = group,
+                on_away = function()
+                    self:_on_diff_lost(tab)
+                end,
+            })
+            vim.api.nvim_create_autocmd("WinClosed", {
+                group = group,
+                pattern = tostring(win),
                 callback = function()
-                    self:_on_diff_lost()
+                    -- our own programmatic closes (layout toggle, teardown)
+                    if self._suppress_close then
+                        return
+                    end
+                    -- window changes (closing the panel, the session tab) aren't
+                    -- allowed inside WinClosed
+                    vim.schedule(function()
+                        self:_on_diff_lost(tab)
+                    end)
                 end,
             })
         end
     end
 end
 
--- the diff buffer left its window (closed, or swapped out by a picker / :edit). ignore
--- our own programmatic closes (layout toggle, teardown) and re-entrancy; otherwise tear
--- down the whole session via its owner (panel / history), or just this view when it's a
--- bare diff. deferred because window changes (closing the panel, the session tab) aren't
--- allowed inside BufWinLeave, which also fires *before* the buffer leaves, so the
--- still-displayed re-check has to wait for the schedule
-function View:_on_diff_lost()
+-- a diff column's window was swapped away or closed: tear down the whole session via
+-- its owner, or just this view when nothing in `tab` carries out
+---@param tab integer  the session's tab, possibly closed by now
+function View:_on_diff_lost(tab)
     -- only the current session's view tears down (a recycled buffer can fire a stale
-    -- view's guard); ignore our own programmatic closes and re-entrancy
-    if self ~= armed_view or self._suppress_close or self._closing then
+    -- view's guard); a newer session may have armed, or this view been torn down another
+    -- way, since the leave
+    if self ~= armed_view or self._closing or #self.columns == 0 then
         return
     end
     self._closing = true
-    vim.schedule(function()
-        -- re-check at run time: a newer session may have armed, or this view may have
-        -- been torn down another way, between the leave and this deferred callback
-        if self ~= armed_view or #self.columns == 0 then
-            return
-        end
-        -- BufWinLeave fires before the buffer leaves, so an aborted switch (e.g. :edit
-        -- of an unreadable file) can leave the diff fully on screen: only skip when
-        -- every column is still shown. any column gone (a swap-in-place, a split-pane
-        -- :q) means the diff is broken, so tear the session down
-        local all_shown = true
-        local repurposed -- a buffer the user navigated to in a surviving diff window
-        for _, col in ipairs(self.columns) do
-            if not (col.bufnr and #vim.fn.win_findbuf(col.bufnr) > 0) then
-                all_shown = false
-                if col.winid and vim.api.nvim_win_is_valid(col.winid) then
-                    local newbuf = vim.api.nvim_win_get_buf(col.winid)
-                    if newbuf ~= col.bufnr then
-                        repurposed = newbuf -- a picker / :edit loaded this in place
-                    end
+    -- an aborted switch (e.g. :edit of an unreadable file) can leave the diff fully on
+    -- screen: only skip when every column is still shown. any column gone (a
+    -- swap-in-place, a split-pane :q) means the diff is broken, so tear the session down
+    local all_shown = true
+    local repurposed -- a buffer the user navigated to in a surviving diff window
+    for _, col in ipairs(self.columns) do
+        if not (col.bufnr and #vim.fn.win_findbuf(col.bufnr) > 0) then
+            all_shown = false
+            if col.winid and vim.api.nvim_win_is_valid(col.winid) then
+                local newbuf = vim.api.nvim_win_get_buf(col.winid)
+                if newbuf ~= col.bufnr then
+                    repurposed = newbuf -- a picker / :edit loaded this in place
                 end
             end
         end
-        if all_shown then
-            self._closing = false
-            return
-        end
-        -- a session may own the swapped-in buffer as an in-session page (pr's overview,
-        -- reached by a Ctrl-O jump / :edit into the diff window): let it re-enter that
-        -- page in place instead of tearing the session down
-        if repurposed and self.on_repurpose and self.on_repurpose(repurposed) then
-            self._closing = false -- kept alive as an in-session page, like every other keep-alive
-            return
-        end
-        -- end the session, carrying any swapped-in buffer out to the launch tab
-        require("differ.git").navigate_away(repurposed, self)
-    end)
+    end
+    if all_shown then
+        self._closing = false
+        return
+    end
+    -- a session may own the swapped-in buffer as an in-session page (pr's overview,
+    -- reached by a Ctrl-O jump / :edit into the diff window): let it re-enter that
+    -- page in place instead of tearing the session down
+    if repurposed and self.on_repurpose and self.on_repurpose(repurposed) then
+        self._closing = false -- kept alive as an in-session page, like every other keep-alive
+        return
+    end
+    -- end the session, carrying any swapped-in buffer out to the launch tab
+    require("differ.git").navigate_away(repurposed, self, tab)
 end
 
 -- lay the columns into windows. the first column anchors on its existing window

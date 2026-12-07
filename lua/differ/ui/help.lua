@@ -97,9 +97,12 @@ function M.show(lines, opts)
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     vim.bo[buf].modifiable = false
     vim.bo[buf].bufhidden = "wipe"
-    local win = require("differ.util.win").open_centred(buf, width + 1, #lines, {
+    local win_util = require("differ.util.win")
+    local origin = vim.api.nvim_get_current_win()
+    local win = win_util.open_centred(buf, width + 1, #lines, {
         title = opts.title or " Differ ",
     })
+    win_util.hand_off(win, buf, origin)
     local function close()
         if vim.api.nvim_win_is_valid(win) then
             pcall(vim.api.nvim_win_close, win, true)

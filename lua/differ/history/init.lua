@@ -41,6 +41,7 @@ local current = nil
 ---@class differ.History
 ---@field bufnr integer
 ---@field winid integer|nil
+---@field win_augroup integer|nil
 ---@field origin_win integer|nil
 ---@field return_tab integer|nil
 ---@field session_tab integer|nil
@@ -743,6 +744,11 @@ function History:_setup_window()
         set_wo(win, "winfixheight", true)
     end
 
+    -- clear=true so repositioning re-arms on the new window without stacking
+    self.win_augroup =
+        vim.api.nvim_create_augroup("differ.history.win." .. self.bufnr, { clear = true })
+    require("differ.git").guard(win, self.bufnr, { group = self.win_augroup })
+
     local km = self.keymaps
     local function map(spec, fn, desc)
         bind(self.bufnr, spec, fn, "differ history: " .. desc)
@@ -866,6 +872,10 @@ end
 -- on_close. ends the history session
 function History:close()
     self:_close_window()
+    if self.win_augroup then
+        pcall(vim.api.nvim_del_augroup_by_id, self.win_augroup)
+        self.win_augroup = nil
+    end
     if vim.api.nvim_buf_is_valid(self.bufnr) then
         vim.api.nvim_buf_delete(self.bufnr, { force = true })
     end

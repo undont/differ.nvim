@@ -12,6 +12,14 @@ local M = {}
 function M.open_session()
     local return_tab = vim.api.nvim_get_current_tabpage()
     vim.cmd("tab split")
+    -- a quickfix or location list window comes through as a list window, which the
+    -- session layout skips over
+    if vim.fn.win_gettype() ~= "" then
+        local scratch = vim.api.nvim_create_buf(false, true)
+        vim.bo[scratch].bufhidden = "wipe"
+        vim.api.nvim_win_set_buf(0, scratch)
+    end
+    require("differ.git").watch_session_tabs()
     return return_tab, vim.api.nvim_get_current_tabpage()
 end
 

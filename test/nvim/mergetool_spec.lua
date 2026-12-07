@@ -4826,3 +4826,120 @@ describe(":Differ mergetool under an auto-save", function()
         assert.is_true(conflicted(root, "f.txt"))
     end)
 end)
+
+describe(":Differ mergetool navigate-away", function()
+    after_each(function()
+        if merge.current() then
+            merge.close()
+        end
+    end)
+
+    -- open the merge tool on `relpath` from `elsewhere.txt`'s tab
+    local function open_from_elsewhere(root, relpath)
+        write(root .. "/elsewhere.txt", "x\n")
+        vim.cmd.edit(root .. "/elsewhere.txt")
+        local origin = vim.api.nvim_get_current_tabpage()
+        local ntabs = #vim.api.nvim_list_tabpages()
+        local s = open_at(root, relpath)
+        assert.are_not.equal(origin, vim.api.nvim_get_current_tabpage())
+        return s, origin, ntabs
+    end
+
+    -- :edit `name` in `win`, then wait for the session to end
+    local function edit_in(win, path)
+        vim.api.nvim_set_current_win(win)
+        vim.cmd.edit(path)
+        vim.wait(500, function()
+            return merge.current() == nil
+        end)
+    end
+
+    local function assert_carried_out(origin, ntabs, name)
+        assert.is_nil(merge.current())
+        assert.are.equal(ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(origin, vim.api.nvim_get_current_tabpage())
+        assert.are.equal(name, vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+        assert_undressed()
+    end
+
+    it("carries the file out when navigated into the result window", function()
+        local root = conflict_repo()
+        local s, origin, ntabs = open_from_elsewhere(root, "f.txt")
+        write(root .. "/other.txt", "y\n")
+        edit_in(s.result_win, root .. "/other.txt")
+        assert_carried_out(origin, ntabs, "other.txt")
+    end)
+
+    it("carries the file out when navigated into an input pane", function()
+        local root = conflict_repo()
+        local s, origin, ntabs = open_from_elsewhere(root, "f.txt")
+        write(root .. "/other.txt", "y\n")
+        edit_in(s.inputs[1].win, root .. "/other.txt")
+        assert_carried_out(origin, ntabs, "other.txt")
+    end)
+
+    it("warns and keeps the buffer hidden when the result has unsaved edits", function()
+        local root = conflict_repo()
+        local s, origin, ntabs = open_from_elsewhere(root, "f.txt")
+        local result = s.result_buf
+        vim.api.nvim_buf_set_lines(result, 0, 1, false, { "edited" })
+        write(root .. "/other.txt", "y\n")
+        _G.notifs = {}
+        edit_in(s.result_win, root .. "/other.txt")
+        assert_carried_out(origin, ntabs, "other.txt")
+        assert.are.equal("differ: f.txt has unsaved merge edits", _G.notifs[#_G.notifs].msg)
+        assert.are.equal(vim.log.levels.WARN, _G.notifs[#_G.notifs].level)
+        assert.is_true(vim.api.nvim_buf_is_loaded(result))
+        assert.is_true(vim.bo[result].modified)
+        assert.are.same({}, vim.fn.win_findbuf(result))
+        vim.api.nvim_buf_delete(result, { force = true })
+    end)
+
+    for _, case in ipairs({
+        { "a :q on the result window", "quit" },
+        { "a :tabclose", "tabclose" },
+    }) do
+        it("says nothing of unsaved edits on " .. case[1], function()
+            local root = conflict_repo()
+            local s = open_from_elsewhere(root, "f.txt")
+            local result = s.result_buf
+            vim.api.nvim_buf_set_lines(result, 0, 1, false, { "edited" })
+            _G.notifs = {}
+            vim.api.nvim_set_current_win(s.result_win)
+            vim.cmd(case[2])
+            vim.wait(500, function()
+                return merge.current() == nil
+            end)
+            assert.is_nil(merge.current())
+            for _, n in ipairs(_G.notifs) do
+                assert.is_nil(n.msg:find("unsaved merge edits", 1, true))
+            end
+            vim.api.nvim_buf_delete(result, { force = true })
+        end)
+    end
+
+    it("says nothing of unsaved edits on a file step", function()
+        local root = conflict_repo_modify_delete({ "f.txt" })
+        local s = open_from_elsewhere(root, "f.txt")
+        vim.api.nvim_buf_set_lines(s.result_buf, 0, 1, false, { "edited" })
+        _G.notifs = {}
+        fire(s.result_buf, "differ: next conflicted file")
+        vim.wait(50)
+        assert.are.equal("a.txt", merge.current().path)
+        for _, n in ipairs(_G.notifs) do
+            assert.is_nil(n.msg:find("unsaved merge edits", 1, true))
+        end
+    end)
+
+    it("carries the file out of the result window after a delete", function()
+        local root = conflict_repo_modify_delete({ "f.txt" })
+        local s, origin, ntabs = open_from_elsewhere(root, "a.txt")
+        confirming(1, function()
+            fire(s.result_buf, "differ: take theirs")
+        end)
+        assert.are.equal("a.txt deletion staged", notice(s.result_buf))
+        write(root .. "/other.txt", "y\n")
+        edit_in(s.result_win, root .. "/other.txt")
+        assert_carried_out(origin, ntabs, "other.txt")
+    end)
+end)

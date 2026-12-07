@@ -1196,6 +1196,30 @@ local function release_result(s)
     end
 end
 
+-- end the session when a picker or :edit swaps `buf` out of `win`, carrying the file out.
+-- the result's unsaved edits stay behind in a hidden buffer, so say so
+---@param s differ.MergeSession
+---@param win integer
+---@param buf integer
+local function guard(s, win, buf)
+    require("differ.git").guard(win, buf, {
+        group = assert(s.aug),
+        on_away = function(foreign)
+            if session ~= s then
+                return
+            end
+            local result = s.result_buf -- a scratch one is wiped once swapped out
+            local unsaved = vim.api.nvim_buf_is_valid(result)
+                and vim.bo[result].buftype == ""
+                and vim.bo[result].modified
+            require("differ.git").navigate_away(foreign, nil, s.session_tab)
+            if unsaved then
+                notify(("%s has unsaved merge edits"):format(s.path), vim.log.levels.WARN)
+            end
+        end,
+    })
+end
+
 -- read back what git wrote to the result's file while the session held it. a buffer with
 -- unsaved edits gets nvim's changed-on-disk prompt
 ---@param s differ.MergeSession
@@ -1774,6 +1798,10 @@ local function lay_out(root, relpath, model, layout, files)
 
     local aug = vim.api.nvim_create_augroup("differ.merge." .. result_buf, { clear = true })
     session.aug = aug
+    guard(session, result_win, result_buf)
+    for _, inp in ipairs(inputs) do
+        guard(session, inp.win, vim.api.nvim_win_get_buf(inp.win))
+    end
     -- a stage, lazygit or a --continue run outside the session changes the index or HEAD
     local git_dir = git.git_dir(root)
     if git_dir then
@@ -2003,6 +2031,6 @@ end
 -- for merge/files.lua and merge/deleted.lua
 M._live_session, M._lay_out, M._bind_pane = live_session, lay_out, bind_pane
 M._make_buffer, M._release_result = make_buffer, release_result
-M._dress, M._show_notice = dress, show_notice
+M._dress, M._show_notice, M._guard = dress, show_notice, guard
 
 return M

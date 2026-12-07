@@ -502,3 +502,131 @@ describe("history origin window", function()
         h:close()
     end)
 end)
+
+describe("history navigate-away", function()
+    -- a picker / :edit swaps `elsewhere.lua` into `win_of(h)`: the session ends and the
+    -- file lands in the launch tab
+    local function carries_out(win_of, reposition)
+        local root = repo_with_history()
+        write(root .. "/elsewhere.lua", "return 99\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local origin_tab = vim.api.nvim_get_current_tabpage()
+        local ntabs = #vim.api.nvim_list_tabpages()
+
+        git_src.history({})
+        local h = History.current()
+        assert.are_not.equal(origin_tab, vim.api.nvim_get_current_tabpage())
+        if reposition then
+            h:set_position(reposition)
+        end
+        local other = vim.fn.bufadd(root .. "/elsewhere.lua")
+        vim.fn.bufload(other)
+        vim.api.nvim_win_set_buf(win_of(h), other)
+        vim.wait(500, function()
+            return History.current() == nil
+        end)
+        assert.is_nil(History.current())
+        assert.are.equal(ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(origin_tab, vim.api.nvim_get_current_tabpage())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+    end
+
+    -- `open(root, h)` opens elsewhere.lua (three lines) from the session tab: the session
+    -- ends and the file lands focused in the launch tab on `line`, not on the line 1 the
+    -- launch window last showed it on
+    local function opens_out(open, line)
+        local root = repo_with_history()
+        write(root .. "/elsewhere.lua", "one\ntwo\nthree\n")
+        vim.cmd.edit(root .. "/elsewhere.lua")
+        vim.cmd.edit(root .. "/a.lua")
+        local origin_tab = vim.api.nvim_get_current_tabpage()
+        local ntabs = #vim.api.nvim_list_tabpages()
+
+        git_src.history({})
+        open(root, History.current())
+        vim.wait(500, function()
+            return History.current() == nil
+        end)
+        assert.is_nil(History.current())
+        assert.are.equal(ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(origin_tab, vim.api.nvim_get_current_tabpage())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+        assert.are.equal(line, vim.api.nvim_win_get_cursor(0)[1])
+    end
+
+    it("carries :split file out of the log window", function()
+        opens_out(function(root, h)
+            vim.api.nvim_set_current_win(h.winid)
+            vim.cmd.split(root .. "/elsewhere.lua")
+        end, 1)
+    end)
+
+    it("carries a quickfix <CR> out with the list reopened", function()
+        opens_out(function(root, h)
+            vim.api.nvim_set_current_win(h.winid)
+            vim.fn.setqflist({ { filename = root .. "/elsewhere.lua", lnum = 3 } })
+            vim.cmd("copen 5")
+            vim.cmd('execute "normal \\<CR>"')
+        end, 3)
+        local qf = vim.fn.getqflist({ winid = 0 }).winid
+        assert.are.equal(vim.api.nvim_get_current_tabpage(), vim.api.nvim_win_get_tabpage(qf))
+        assert.are.equal(5, vim.api.nvim_win_get_height(qf))
+        vim.cmd("cclose")
+    end)
+
+    it("carries the file out when navigated into the log window", function()
+        carries_out(function(h)
+            return h.winid
+        end)
+    end)
+
+    it("carries the file out when navigated into the log window after a reposition", function()
+        carries_out(function(h)
+            return h.winid
+        end, "left")
+    end)
+
+    it("carries the file out when navigated into the history diff window", function()
+        carries_out(function(h)
+            return h.origin_win
+        end)
+    end)
+
+    it("carries the file out when :edit runs in the commit details float", function()
+        local root = repo_with_history()
+        write(root .. "/elsewhere.lua", "return 99\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local origin_tab = vim.api.nvim_get_current_tabpage()
+        local ntabs = #vim.api.nvim_list_tabpages()
+
+        git_src.history({})
+        local h = History.current()
+        vim.api.nvim_set_current_win(h.winid)
+        h:_move_cursor(h:_commit_line(1))
+        h:show_details()
+        local float = vim.api.nvim_get_current_win()
+        assert.are_not.equal("", vim.api.nvim_win_get_config(float).relative)
+        vim.cmd.edit(root .. "/elsewhere.lua")
+        vim.wait(500, function()
+            return History.current() == nil
+        end)
+        assert.is_nil(History.current())
+        assert.is_false(vim.api.nvim_win_is_valid(float))
+        assert.are.equal(ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(origin_tab, vim.api.nvim_get_current_tabpage())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+    end)
+
+    it("keeps the session alive across a reposition", function()
+        local root = repo_with_history()
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.history({})
+        local h = History.current()
+        local tab = vim.api.nvim_get_current_tabpage()
+        h:set_position("top")
+        vim.wait(50)
+        assert.are.equal(h, History.current())
+        assert.are.equal(tab, vim.api.nvim_get_current_tabpage())
+        h:close()
+    end)
+end)

@@ -2196,6 +2196,322 @@ describe(":Differ panel (zero-hunk entries)", function()
         local name = vim.api.nvim_buf_get_name(shown)
         p:close()
         assert.are_not.equal(origin_buf, shown)
-        assert.are.equal("", name)
+        assert.are.equal("differ://blank", name)
+    end)
+end)
+
+describe("help float navigate-away", function()
+    local Panel = require("differ.panel")
+
+    local function floats()
+        local n = 0
+        for _, w in ipairs(vim.api.nvim_list_wins()) do
+            if vim.api.nvim_win_get_config(w).relative ~= "" then
+                n = n + 1
+            end
+        end
+        return n
+    end
+
+    -- g? in `focus_of(p)`, then :edit in the float: the session ends and the file lands
+    -- in the launch tab with the float gone
+    local function carries_out(focus_of)
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        write(root .. "/elsewhere.lua", "return 99\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local origin_tab = vim.api.nvim_get_current_tabpage()
+        local ntabs = #vim.api.nvim_list_tabpages()
+
+        git_src.panel({ open_first = true })
+        vim.api.nvim_set_current_win(focus_of(Panel.current()))
+        vim.cmd("normal g?")
+        assert.are_not.equal("", vim.api.nvim_win_get_config(0).relative)
+        vim.cmd.edit(root .. "/elsewhere.lua")
+        vim.wait(500, function()
+            return Panel.current() == nil
+        end)
+        assert.is_nil(Panel.current())
+        assert.are.equal(ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(origin_tab, vim.api.nvim_get_current_tabpage())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+        assert.are.equal(0, floats())
+    end
+
+    it("carries the file out when :edit runs in the diff's help float", function()
+        carries_out(function(p)
+            return p.origin_win
+        end)
+    end)
+
+    it("carries the file out when :edit runs in the panel's help float", function()
+        carries_out(function(p)
+            return p.winid
+        end)
+    end)
+
+    it("opens the file in the launch window outside a session", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        write(root .. "/elsewhere.lua", "return 99\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local win = vim.api.nvim_get_current_win()
+        local tab = vim.api.nvim_get_current_tabpage()
+        local ntabs = #vim.api.nvim_list_tabpages()
+
+        require("differ.ui.help").show({ " q   close" })
+        assert.are_not.equal(win, vim.api.nvim_get_current_win())
+        vim.cmd.edit(root .. "/elsewhere.lua")
+        vim.wait(500, function()
+            return floats() == 0
+        end)
+        assert.are.equal(0, floats())
+        assert.are.equal(ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(tab, vim.api.nvim_get_current_tabpage())
+        assert.are.equal(win, vim.api.nvim_get_current_win())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+    end)
+end)
+
+describe("session tab splits", function()
+    local Panel = require("differ.panel")
+
+    -- a panel session over a.lua (`text_of(root)`, or a one-line change), with
+    -- elsewhere.lua (three lines) to open from it. the launch window shows elsewhere.lua
+    -- on line 1 first, so its own wininfo would put a carried-out file back there
+    ---@param text_of (fun(root: string): string)|nil
+    local function start(text_of)
+        local root = fresh_repo()
+        write(root .. "/a.lua", text_of and text_of(root) or "local x = 2\nreturn x\n")
+        write(root .. "/elsewhere.lua", "one\ntwo\nthree\n")
+        vim.cmd.edit(root .. "/elsewhere.lua")
+        vim.cmd.edit(root .. "/a.lua")
+        local s = {
+            root = root,
+            file = root .. "/elsewhere.lua",
+            origin_tab = vim.api.nvim_get_current_tabpage(),
+            ntabs = #vim.api.nvim_list_tabpages(),
+        }
+        git_src.panel({ open_first = true })
+        s.panel = Panel.current()
+        return s
+    end
+
+    -- the session ended and elsewhere.lua is focused in the launch tab on `line`
+    local function carried_out(s, line)
+        vim.wait(500, function()
+            return Panel.current() == nil
+        end)
+        assert.is_nil(Panel.current())
+        assert.are.equal(s.ntabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(s.origin_tab, vim.api.nvim_get_current_tabpage())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+        assert.are.equal(line, vim.api.nvim_win_get_cursor(0)[1])
+    end
+
+    -- the window of `kind` ("quickfix" | "loclist") in the current tab
+    local function list_win(kind)
+        for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+            if vim.fn.win_gettype(w) == kind then
+                return w
+            end
+        end
+    end
+
+    it("carries a quickfix <CR> split out with the list reopened", function()
+        local s = start()
+        vim.fn.setqflist({ { filename = s.file, lnum = 3 } })
+        vim.cmd("copen 7")
+        local wins = #vim.api.nvim_tabpage_list_wins(0)
+        vim.cmd('execute "normal \\<CR>"')
+        assert.are.equal(wins + 1, #vim.api.nvim_tabpage_list_wins(0)) -- the jump split
+        carried_out(s, 3)
+        assert.are.equal(7, vim.api.nvim_win_get_height(list_win("quickfix")))
+        vim.cmd("cclose")
+    end)
+
+    -- the list's own window is the diff window, so the jump lands in place there
+    it("carries a location list <CR> out with the list reopened", function()
+        local s = start()
+        vim.fn.setloclist(
+            0,
+            {},
+            " ",
+            { title = "spots", items = { { filename = s.file, lnum = 2 } } }
+        )
+        vim.cmd("lopen 6")
+        vim.cmd('execute "normal \\<CR>"')
+        carried_out(s, 2)
+        assert.are.equal(6, vim.api.nvim_win_get_height(list_win("loclist")))
+        local list = vim.fn.getloclist(0, { items = 0, title = 0 })
+        assert.are.equal("spots", list.title)
+        assert.are.equal(2, list.items[1].lnum)
+        vim.cmd("lclose")
+    end)
+
+    -- the match lands in the diff window in place, then copen focuses the list
+    it("carries :vimgrep then :copen out on the first match with the list reopened", function()
+        local s = start()
+        vim.cmd("vimgrep /three/ " .. vim.fn.fnameescape(s.file) .. " | copen 7")
+        assert.are.equal("quickfix", vim.fn.win_gettype())
+        carried_out(s, 3)
+        assert.are.equal(7, vim.api.nvim_win_get_height(list_win("quickfix")))
+        vim.cmd("cclose")
+    end)
+
+    it("leaves the launch window's own location list alone", function()
+        vim.cmd("enew")
+        vim.fn.setloclist(0, {}, " ", { title = "mine", items = { { filename = "x", lnum = 9 } } })
+        local s = start()
+        vim.fn.setloclist(
+            0,
+            {},
+            " ",
+            { title = "spots", items = { { filename = s.file, lnum = 2 } } }
+        )
+        vim.cmd("lopen 6")
+        vim.cmd('execute "normal \\<CR>"')
+        carried_out(s, 2)
+        assert.is_nil(list_win("loclist"))
+        local list = vim.fn.getloclist(0, { items = 0, title = 0 })
+        assert.are.equal("mine", list.title)
+        assert.are.equal(9, list.items[1].lnum)
+        vim.fn.setloclist(0, {}, "f")
+    end)
+
+    it("carries :split file out", function()
+        local s = start()
+        vim.cmd.split(s.file)
+        carried_out(s, 1)
+    end)
+
+    it("carries <C-w>f out", function()
+        -- a.lua's new line is elsewhere.lua's path, for <C-w>f to open
+        local s = start(function(root)
+            return root .. "/elsewhere.lua\n"
+        end)
+        local v = require("differ.view").current()
+        local col = v.columns[1]
+        local row
+        for i, l in ipairs(vim.api.nvim_buf_get_lines(col.bufnr, 0, -1, false)) do
+            if l == s.file then
+                row = i
+            end
+        end
+        assert.is_not_nil(row)
+        vim.api.nvim_set_current_win(col.winid)
+        vim.api.nvim_win_set_cursor(col.winid, { row, 0 })
+        vim.cmd.wincmd("f")
+        carried_out(s, 1)
+    end)
+
+    -- the split holds `msg` and the session is still open
+    local function kept(s, msg)
+        vim.wait(100)
+        assert.are.equal(s.panel, Panel.current())
+        assert.are.equal(s.ntabs + 1, #vim.api.nvim_list_tabpages())
+        assert.are.equal(vim.uv.fs_realpath(msg), vim.uv.fs_realpath(vim.api.nvim_buf_get_name(0)))
+        require("differ.git").close()
+    end
+
+    it("keeps a :split onto the repo's COMMIT_EDITMSG in the session", function()
+        local s = start()
+        local msg = s.root .. "/.git/COMMIT_EDITMSG"
+        write(msg, "message\n")
+        vim.cmd.split(msg)
+        vim.bo.bufhidden = "wipe"
+        kept(s, msg)
+    end)
+
+    it("keeps a :split onto a linked worktree's COMMIT_EDITMSG in the session", function()
+        local main = fresh_repo()
+        local root = vim.fn.tempname()
+        git(main, "worktree", "add", "-q", root)
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local s = { ntabs = #vim.api.nvim_list_tabpages() }
+        git_src.panel({ open_first = true })
+        s.panel = Panel.current()
+        local msg = vim.trim(git(root, "rev-parse", "--absolute-git-dir")) .. "/COMMIT_EDITMSG"
+        write(msg, "message\n")
+        vim.cmd.split(msg)
+        kept(s, msg)
+    end)
+
+    it("carries a split whose buffer wipes on hide out intact", function()
+        local s = start()
+        vim.cmd.split(s.file)
+        local buf = vim.api.nvim_get_current_buf()
+        vim.bo[buf].bufhidden = "wipe"
+        carried_out(s, 1)
+        assert.are.equal(buf, vim.api.nvim_get_current_buf())
+        assert.are.equal("wipe", vim.bo[buf].bufhidden)
+        vim.bo[buf].bufhidden = ""
+    end)
+
+    it("keeps the session for df's edit window and :edit inside it", function()
+        local s = start()
+        local v = require("differ.view").current()
+        v:edit_file()
+        assert.is_truthy(v.edit_win)
+        vim.cmd.edit(s.file)
+        vim.wait(100)
+        assert.are.equal(s.panel, Panel.current())
+        assert.are.equal(s.ntabs + 1, #vim.api.nvim_list_tabpages())
+        assert.are.equal(v.edit_win, vim.api.nvim_get_current_win())
+        assert.are.equal("elsewhere.lua", vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":t"))
+        require("differ.git").close()
+    end)
+end)
+
+describe("session launch window", function()
+    local Panel = require("differ.panel")
+
+    -- a panel session over a.lua launched from the window `focus` leaves current;
+    -- the session tab holds only the panel and the diff, both plain windows
+    ---@param focus fun(root: string)
+    local function launches_plain(focus)
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        vim.cmd.edit(root .. "/a.lua")
+        focus(root)
+        -- a list window has no file to resolve the repo from
+        git_src.panel({ open_first = true, root = root })
+        local p = Panel.current()
+        local wins = vim.api.nvim_tabpage_list_wins(0)
+        local types = vim.tbl_map(vim.fn.win_gettype, wins)
+        assert.are.same({ "", "" }, types)
+        assert.is_true(vim.tbl_contains(wins, p.winid))
+        assert.is_true(vim.tbl_contains(wins, p.origin_win))
+        assert.matches(
+            "differ://",
+            vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(p.origin_win))
+        )
+        require("differ.git").close()
+        vim.cmd("silent! cclose | silent! lclose | silent! pclose")
+    end
+
+    it("starts on a plain window from a quickfix window", function()
+        launches_plain(function(root)
+            vim.fn.setqflist({ { filename = root .. "/a.lua", lnum = 1 } })
+            vim.cmd("copen")
+            assert.are.equal("quickfix", vim.fn.win_gettype())
+        end)
+    end)
+
+    it("starts on a plain window from a location list window", function()
+        launches_plain(function(root)
+            vim.fn.setloclist(0, { { filename = root .. "/a.lua", lnum = 1 } })
+            vim.cmd("lopen")
+            assert.are.equal("loclist", vim.fn.win_gettype())
+        end)
+    end)
+
+    it("starts on the preview window's copy as from a file", function()
+        launches_plain(function(root)
+            vim.cmd.pedit(root .. "/a.lua")
+            vim.cmd.wincmd("P")
+            assert.is_true(vim.wo.previewwindow)
+        end)
     end)
 end)

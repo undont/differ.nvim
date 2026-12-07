@@ -206,6 +206,49 @@ describe("pr session notifies", function()
         restore()
     end)
 
+    it("ends the session and carries the file out when :edit runs in the checks float", function()
+        local restore = stub_sidecar({
+            get_pr = { result = get_pr_result() },
+            get_file_versions = {
+                result = { base = { content = "a\n" }, head = { content = "b\n" } },
+            },
+            get_checks = {
+                result = {
+                    rollup = "SUCCESS",
+                    checks = { { name = "build", status = "COMPLETED", conclusion = "SUCCESS" } },
+                },
+            },
+        })
+        local launch = vim.api.nvim_get_current_tabpage()
+        local tabs = #vim.api.nvim_list_tabpages()
+
+        pr.show(PR)
+        assert.is_true(vim.wait(1000, function()
+            return pr.current_session() ~= nil
+        end))
+        pr.checks()
+        assert.is_true(vim.wait(1000, function()
+            return vim.api.nvim_win_get_config(0).relative ~= ""
+        end))
+        local float = vim.api.nvim_get_current_win()
+
+        local file = vim.fn.tempname() .. ".txt"
+        vim.fn.writefile({ "one", "two" }, file)
+        vim.cmd.edit(vim.fn.fnameescape(file))
+        assert.is_true(vim.wait(1000, function()
+            return pr.current_session() == nil
+        end))
+        assert.is_false(vim.api.nvim_win_is_valid(float))
+        assert.are.equal(tabs, #vim.api.nvim_list_tabpages())
+        assert.are.equal(launch, vim.api.nvim_get_current_tabpage())
+        assert.are.equal(
+            vim.fn.resolve(file),
+            vim.fn.resolve(vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()))
+        )
+        vim.fn.delete(file)
+        restore()
+    end)
+
     it("leaves the global cursorline untouched when the checks float opens", function()
         local restore = stub_sidecar({
             get_pr = { result = get_pr_result() },

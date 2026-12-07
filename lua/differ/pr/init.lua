@@ -734,6 +734,7 @@ local function open_session(pr, detail, opts, root)
         pending_focus = nil, -- one-shot { path, side, line } for resume position-restore
         overview_return = nil, -- one-shot diff anchor stashed by a back-to-overview hop
         overview_cursor = nil, -- one-shot page {row, col} stashed on entering the review
+        return_tab = return_tab,
         session_tab = session_tab, -- the tab hosting both the overview page and the review
         overview_win = vim.api.nvim_get_current_win(), -- the page window (pre-panel)
         ---@type differ.View|nil
@@ -1084,7 +1085,7 @@ end
 
 -- end the live session in either phase: the review panel's on_close closes the diff +
 -- tab, while a pre-review overview page just drops its window + tab. exposed for the
--- overview page (its q and its navigate-away guard call it)
+-- overview page's close guard and the session tab's navigate-away
 function M.end_session()
     if not session then
         return
