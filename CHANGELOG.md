@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- PR review no longer needs Go or make: the first PR command downloads a prebuilt sidecar and caches it under `stdpath("data")`. Install hooks can call `require("differ.sidecar").install()` to download early, and an existing `make go-build` hook keeps working
+- The sidecar is no longer looked up on `PATH`; set `sidecar_bin` to use one from `go install`
+
+## [0.2.46] — 2026-12-07
+
 ### Fixed
 
 - Marking a file viewed, commenting on a PR's conversation or changing its state made an extra GitHub request every time; each now makes one, roughly halving how long they take
