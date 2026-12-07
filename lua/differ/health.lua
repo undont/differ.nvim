@@ -136,7 +136,16 @@ local function check_sidecar(sidecar)
 
     local bin = sidecar.binary_path()
     if not bin then
-        health.warn("no differ-sidecar binary found; PR review is unavailable", {
+        local download = require("differ.sidecar.download")
+        local why = download.unavailable()
+        if not why then
+            health.info(
+                "binary: not downloaded yet, will download on first use to "
+                    .. download.cache_bin(require("differ.sidecar.hash"))
+            )
+            return nil
+        end
+        health.warn("no differ-sidecar binary, and none to download: " .. why, {
             "run `make go-build` in the plugin directory",
             "or point `sidecar_bin` at an existing one",
         })

@@ -6,7 +6,10 @@
 -- with backoff. v1 has no server-initiated frames, so an id-less line is ignored
 -- with a seam left for the phase-6 notification path.
 
+local download = require("differ.sidecar.download")
+
 local PROTOCOL = 1
+local HASH = require("differ.sidecar.hash")
 local BASE_BACKOFF_MS = 200
 local MAX_BACKOFF_MS = 8000
 local MAX_ATTEMPTS = 5
@@ -48,6 +51,7 @@ local M = {}
 ---@field stderr_log string[]  -- the last STDERR_MAX lines this process wrote
 ---@field attempts integer     -- consecutive restart attempts (backoff)
 ---@field binary string|nil    -- version reported by hello
+---@field installing boolean   -- a download or build of the binary is under way
 
 ---@type differ.sidecar.Client|nil
 local client = nil
@@ -65,6 +69,10 @@ local function mkerr(code, message)
     return { code = code, message = message }
 end
 
+local function notify(msg)
+    vim.notify("differ: " .. msg, vim.log.levels.INFO)
+end
+
 local function new_client()
     return {
         proc = nil,
@@ -79,6 +87,7 @@ local function new_client()
         stderr_log = {},
         attempts = 0,
         binary = nil,
+        installing = false,
     }
 end
 
@@ -131,28 +140,106 @@ local function consume_lines(buf, fn)
     end
 end
 
--- this file is lua/differ/sidecar/init.lua, so the plugin root is three dirs up.
-local function plugin_bin()
+-- this file is lua/differ/sidecar/init.lua, so the plugin root is three dirs up
+local function plugin_root()
     local src = debug.getinfo(1, "S").source:sub(2)
-    local root = vim.fn.fnamemodify(src, ":h:h:h:h")
-    return root .. "/bin/differ-sidecar"
+    return vim.fn.fnamemodify(src, ":h:h:h:h")
 end
 
--- resolve the binary: config override, then the bundled bin/, then $PATH.
+local function plugin_bin()
+    return plugin_root() .. "/bin/differ-sidecar"
+end
+
+local function mtime(path)
+    local stat = vim.uv.fs_stat(path)
+    return stat and stat.mtime.sec + stat.mtime.nsec / 1e9
+end
+
+-- a bin/ older than hash.lua was built from go sources before the hash last moved
+local function bundled_is_current(bundled)
+    local built, hashed = mtime(bundled), mtime(plugin_root() .. "/lua/differ/sidecar/hash.lua")
+    return built ~= nil and hashed ~= nil and built >= hashed
+end
+
+-- config override, then the bin/ a source build writes, then the download cache
 local function resolve_bin()
     local cfg = require("differ").get_config()
     if cfg.sidecar_bin and cfg.sidecar_bin ~= "" then
         return cfg.sidecar_bin
     end
     local bundled = plugin_bin()
-    if vim.fn.executable(bundled) == 1 then
+    if vim.fn.executable(bundled) == 1 and bundled_is_current(bundled) then
         return bundled
     end
-    local onpath = vim.fn.exepath("differ-sidecar")
-    if onpath ~= "" then
-        return onpath
+    local cached = download.cache_bin(HASH)
+    if vim.fn.executable(cached) == 1 then
+        return cached
     end
     return nil
+end
+
+local function can_build()
+    local root = plugin_root()
+    return vim.fn.executable("go") == 1
+        and vim.fn.executable("make") == 1
+        and vim.fn.filereadable(root .. "/Makefile") == 1
+        and vim.uv.fs_access(root, "W") == true
+end
+
+local function build(cb)
+    vim.system(
+        { "make", "go-build" },
+        { cwd = plugin_root(), text = true },
+        vim.schedule_wrap(function(res)
+            if res.code ~= 0 then
+                return cb(with_tail("`make go-build` failed", vim.split(res.stderr or "", "\n")))
+            end
+            cb(nil, plugin_bin())
+        end)
+    )
+end
+
+-- callbacks waiting on the one download or build under way
+---@type fun(err: string|nil, path: string|nil)[]|nil
+local install_waiters = nil
+
+-- download the binary, or build it when there is nothing to download, sharing one run
+-- between every caller. callbacks run on the main loop
+local function install(cb)
+    if install_waiters then
+        install_waiters[#install_waiters + 1] = cb
+        return
+    end
+    install_waiters = { cb }
+    local function done(err, path)
+        local waiting = install_waiters or {}
+        install_waiters = nil
+        for _, fn in ipairs(waiting) do
+            fn(err, path)
+        end
+    end
+    local function build_or_fail(why)
+        if not can_build() then
+            local hint = "build it with `make go-build` in %s, or set sidecar_bin"
+            return done(why .. "; " .. hint:format(plugin_root()))
+        end
+        notify(why .. "; building it with `make go-build`")
+        build(done)
+    end
+
+    local why = download.unavailable()
+    if why then
+        return build_or_fail(why)
+    end
+    notify("downloading the sidecar for " .. HASH)
+    download.fetch(HASH, function(err, path, unpublished)
+        if unpublished then
+            return build_or_fail(
+                ("the sidecar for this version (%s) isn't published yet"):format(HASH)
+            )
+        end
+        done(err, path)
+    end)
 end
 
 -- false when there is no process to write to
@@ -295,9 +382,7 @@ function handshake()
             return
         end
         if type(result) ~= "table" or result.protocol ~= PROTOCOL then
-            handshake_failed(
-                "sidecar protocol mismatch; rebuild it with make go-build or go install"
-            )
+            handshake_failed("sidecar protocol mismatch; rebuild it with make go-build")
             return
         end
         if not client.running then
@@ -399,7 +484,7 @@ function schedule_restart()
         -- a stop (or a replacement client) between scheduling and firing cancels the
         -- retry; without this the timer would spawn a process the current client
         -- doesn't own and can't reach
-        if client ~= self or client.stopping or client.running then
+        if client ~= self or client.stopping or client.running or client.installing then
             return
         end
         local ok = start()
@@ -409,12 +494,31 @@ function schedule_restart()
     end, delay)
 end
 
--- start (or restart) the process and kick off the handshake. returns false + reason
--- when the binary can't be found / spawned; queued requests are preserved.
+-- start (or restart) the process and kick off the handshake, first installing the
+-- binary when there is none. returns false + reason when it can't be spawned; queued
+-- requests are preserved, and fail together if the install does
 function start()
     local bin = resolve_bin()
     if not bin then
-        return false, "sidecar binary not found (run `make go-build`, or set sidecar_bin)"
+        local self = client
+        client.installing = true
+        install(function(err)
+            if client ~= self then
+                return
+            end
+            client.installing = false
+            local ok, why = err == nil, err
+            if ok and not resolve_bin() then
+                ok, why = false, "the sidecar install left no binary behind"
+            end
+            if ok then
+                ok, why = start()
+            end
+            if not ok then
+                fail_all(mkerr("internal", why))
+            end
+        end)
+        return true
     end
     client.stdout_buf = ""
     client.stderr_buf = ""
@@ -464,7 +568,7 @@ function M.request(method, params, cb)
             end,
         })
     end
-    if not client.running then
+    if not client.running and not client.installing then
         local ok, err = start()
         if not ok then
             vim.schedule(function()
@@ -495,6 +599,20 @@ function M.ping(cb)
     M.request("hello", { client = "differ.nvim", protocol = PROTOCOL }, cb)
 end
 
+-- make sure a binary is in place without starting it: the plugin-manager install hooks
+-- call this to download ahead of first use. cb(err, path)
+---@param cb fun(err: string|nil, path: string|nil)|nil
+function M.install(cb)
+    cb = cb or function() end
+    local bin = resolve_bin()
+    if bin then
+        return vim.schedule(function()
+            cb(nil, bin)
+        end)
+    end
+    install(cb)
+end
+
 -- intentional shutdown.
 function M.stop()
     teardown(mkerr("internal", "sidecar stopped"))
@@ -512,8 +630,8 @@ function M.is_ready()
     return client ~= nil and client.ready
 end
 
--- the binary a request would spawn, by the same resolution order, or nil when not
--- reachable. used by :checkhealth, to report the path
+-- the binary a request would spawn, by the same resolution order, or nil when none is
+-- in place yet and the first request installs one. used by :checkhealth
 ---@return string|nil
 function M.binary_path()
     return resolve_bin()
