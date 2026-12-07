@@ -35,19 +35,25 @@ The GitHub side runs in a separate process rather than the editor, so opening a 
 
 - Neovim 0.12+ and git
 - `termguicolors` on (usually already the case; without it the highlights render uncoloured)
-- For PR review: Go, make, and an authenticated `gh`
+- For PR review: an authenticated `gh`, or a token in `GH_TOKEN` / `GITHUB_TOKEN`
 - A Treesitter parser for the languages you diff (optional)
 
 `:checkhealth differ` reports which of these are satisfied.
 
 ## Installation
 
+PR review runs through a Go sidecar. differ downloads a prebuilt binary on the first PR command, checks it, and caches it under `stdpath("data")/differ/sidecar/`. Go and make are only needed to build it from source, below.
+
+An install hook is optional: it only moves the download from the first PR command to install time. Nix-managed plugins need nothing extra, since the download never writes to the plugin directory.
+
 ### [lazy.nvim](https://github.com/folke/lazy.nvim)
 
 ```lua
 {
   "undont/differ.nvim",
-  build = "make go-build",
+  build = function()
+    require("differ.sidecar").install()
+  end,
   config = function()
     require("differ").setup()
   end,
@@ -56,17 +62,16 @@ The GitHub side runs in a separate process rather than the editor, so opening a 
 
 `setup()` is only needed to change defaults and register highlight groups eagerly.
 
-The `build` hook compiles the Go sidecar (used by PR review) on install and update. It needs Go and make on `PATH`; if you're only here for local diffs, feel free to drop the hook.
-
 ### vim.pack
 
-Neovim 0.12+. `vim.pack` has no inline build key, so the best solution is to register a `PackChanged` hook (before `vim.pack.add`, so it also runs on first install):
+Neovim 0.12+. `vim.pack` has no inline build key, so an early download goes in a `PackChanged` hook, registered before `vim.pack.add` so it also runs on first install:
 
 ```lua
 vim.api.nvim_create_autocmd("PackChanged", {
   callback = function(ev)
     if ev.data.spec.name == "differ.nvim" and (ev.data.kind == "install" or ev.data.kind == "update") then
-      vim.system({ "make", "go-build" }, { cwd = ev.data.path }):wait()
+      vim.cmd("packadd! differ.nvim")
+      require("differ.sidecar").install()
     end
   end,
 })
@@ -79,25 +84,26 @@ You can also pin a release with `{ src = "https://github.com/undont/differ.nvim"
 
 ### [mini.deps](https://github.com/nvim-mini/mini.nvim/blob/main/readmes/mini-deps.md)
 
-mini.deps splits the build hook in two, so differ needs both. `post_install` fires on the initial clone and `post_checkout` on every update, so wiring only the first leaves updates on the binary built at install time, and only the second never builds one at all:
+mini.deps splits the build hook in two: `post_install` fires on the initial clone and `post_checkout` on every update. Wire both for an early download; `packadd!` puts differ on the runtimepath:
 
 ```lua
-local build = function(args)
-  vim.system({ "make", "go-build" }, { cwd = args.path }):wait()
+local install = function()
+  vim.cmd("packadd! differ.nvim")
+  require("differ.sidecar").install()
 end
 
 MiniDeps.add({
   source = "undont/differ.nvim",
-  hooks = { post_install = build, post_checkout = build },
+  hooks = { post_install = install, post_checkout = install },
 })
 require("differ").setup()
 ```
 
-### Other managers
+### Build from source
 
-differ's only install step is building the Go sidecar, so point your manager's build hook at `make go-build`. Managers with one hook covering both install and update need a single key: pckr `run`, vim-plug `do`, paq `build`.
+Point your plugin manager's build hook at `make go-build` (needs Go and make); for lazy, `build = "make go-build"`. differ uses the built binary over the download, and the hook rebuilds it on every update.
 
-Wiring the install hook but not the update one leaves a stale binary. If you're in doubt, `:Differ sidecar` reports which one is actually running.
+For a binary built anywhere else, such as with `go install`, set `sidecar_bin` to its path; differ doesn't search `PATH` for a binary.
 
 ## Configuration
 
@@ -148,7 +154,7 @@ require("differ").setup({
                                  -- always does anyway
   },
 
-  sidecar_bin = nil,             -- override the go sidecar path
+  sidecar_bin = nil,             -- path to a sidecar binary, over the bundled and downloaded ones
 
   keymaps = {
     next_hunk = "]c",

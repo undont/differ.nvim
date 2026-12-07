@@ -7,7 +7,9 @@ Snippets to copy and paste: launchers for the entry points (these are what I use
 ```lua
 {
   "undont/differ.nvim",
-  build = "make go-build",
+  build = function()
+    require("differ.sidecar").install()
+  end,
   cmd = { "Differ", "D" }, -- "D" matches command_alias below
   keys = {
     { '<leader>do', '<cmd>Differ<CR>',                        desc = "Diff: open (vs index)" },
