@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Marking a file viewed, commenting on a PR's conversation or changing its state made an extra GitHub request every time; each now makes one, roughly halving how long they take
+
+## [0.2.45] — 2026-12-07
+
+### Fixed
+
 - Opening another file from the history log, the merge tool, the PR overview, a session's blank pane or a differ float opened it inside the session tab; it now ends the session and carries the file out to the tab you launched from
 - A file split open in a session tab (`:split`, `<C-w>f`, a quickfix jump) now carries out too, keeping its cursor and reopening the quickfix or location list beside it; git's own editor files (`COMMIT_EDITMSG`, `git-rebase-todo`) stay in the session
 - Opening a session from a quickfix or location list window put a stray copy of the list in the session tab; the session now opens with just its own windows

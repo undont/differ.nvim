@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/undont/differ.nvim/internal/protocol"
 )
@@ -142,15 +143,28 @@ func (c *Client) DeleteComment(ctx context.Context, commentID string) error {
 	return nil
 }
 
-// prNodeID resolves a PR's GraphQL node id (the anchor for review state mutations).
+// prNodeID resolves a PR's GraphQL node id (the anchor for review state mutations),
+// memoised per process.
 func (c *Client) prNodeID(ctx context.Context, owner, repo string, number int) (string, error) {
+	key := owner + "/" + repo + "/" + strconv.Itoa(number)
+	c.mu.Lock()
+	cached := c.prIDs[key]
+	c.mu.Unlock()
+	if cached != "" {
+		return cached, nil
+	}
+
 	var out prNodeIDGQL
 	vars := map[string]any{"owner": owner, "repo": repo, "number": number}
 	if err := c.graphql(ctx, prNodeIDQuery, vars, &out); err != nil {
 		return "", err
 	}
-	if id := out.Repository.PullRequest.ID; id != "" {
-		return id, nil
+	id := out.Repository.PullRequest.ID
+	if id == "" {
+		return "", protocol.NewError(protocol.CodeNotFound, "pull request not found")
 	}
-	return "", protocol.NewError(protocol.CodeNotFound, "pull request not found")
+	c.mu.Lock()
+	c.prIDs[key] = id
+	c.mu.Unlock()
+	return id, nil
 }

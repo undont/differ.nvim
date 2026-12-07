@@ -27,7 +27,8 @@ type Client struct {
 	gqlURL   string
 
 	mu     sync.Mutex
-	viewer string // memoised authenticated login, for list_prs filtering
+	viewer string            // memoised authenticated login, for list_prs filtering
+	prIDs  map[string]string // memoised PR node ids by owner/repo/number; immutable, so never evicted
 
 	cache *cache
 }
@@ -44,7 +45,7 @@ func New(hc *http.Client, token string, tokenErr error, log *slog.Logger) *Clien
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Client{http: hc, token: token, tokenErr: tokenErr, log: log, restURL: defaultREST, gqlURL: defaultGQL, cache: newCache()}
+	return &Client{http: hc, token: token, tokenErr: tokenErr, log: log, restURL: defaultREST, gqlURL: defaultGQL, prIDs: map[string]string{}, cache: newCache()}
 }
 
 // ClearCache flushes the blob cache, behind :Differ cache clear.
