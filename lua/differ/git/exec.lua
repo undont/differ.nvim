@@ -249,6 +249,21 @@ function M.git_ok(args, cwd, what)
     return true
 end
 
+-- run git and take a failure as empty output. `why` names why empty is the right answer
+-- at the call site
+---@param args string[]
+---@param cwd string
+---@param why string
+---@return string
+function M.git_or_empty(args, cwd, why)
+    assert(type(why) == "string" and why ~= "", "git_or_empty needs a why")
+    local out = M.git(args, cwd)
+    if not out then
+        return ""
+    end
+    return out
+end
+
 -- `lead`, followed by what git said when it said anything
 ---@param lead string
 ---@param stderr string|nil

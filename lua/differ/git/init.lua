@@ -190,23 +190,26 @@ local function resolve_ref(ref, root)
     return { kind = "rev", rev = chomp(out), label = ref.label }
 end
 
--- one conflict stage's full content for `relpath`: 1=base, 2=ours, 3=theirs.
--- `git show :N:path`. an absent stage (a modify/delete conflict has no :2:/:3:) reads
--- as "", mirroring M.read's nil->empty convention so the column renders an add/delete
+-- one present conflict stage's full content for `relpath`: 1=base, 2=ours, 3=theirs.
+-- an absent stage (a modify/delete conflict has no :2:/:3:) fails, so callers read only
+-- the stages M.stages lists
 ---@param root string
 ---@param relpath string
 ---@param stage 1|2|3
----@return string
+---@return string|nil text, string|nil err
 function M.read_stage(root, relpath, stage)
-    return git_raw({ "show", (":%d:"):format(stage) .. relpath }, root) or ""
+    return git_raw({ "show", (":%d:"):format(stage) .. relpath }, root)
 end
 
 -- each present index stage's file mode and object id for `relpath`, by stage number
 ---@param root string
 ---@param relpath string
----@return table<integer, { mode: string, oid: string }>
+---@return table<integer, { mode: string, oid: string }>|nil entries, string|nil err
 function M.stages(root, relpath)
-    local listed = git({ "ls-files", "-s", "--", relpath }, root) or ""
+    local listed, err = git({ "ls-files", "-s", "--", relpath }, root)
+    if not listed then
+        return nil, err
+    end
     local entries = {}
     for mode, oid, stage in listed:gmatch("(%d+) (%x+) (%d)\t") do
         entries[tonumber(stage)] = { mode = mode, oid = oid }
@@ -555,15 +558,16 @@ function M.open_file(source, root, file)
     return require("differ").diff_model(M.model(source, root, file))
 end
 
--- parse a `git diff --numstat -z [...]` run into a path -> counts map. returns an
--- empty map on git failure so callers degrade to zeroed counts
+-- parse a `git diff --numstat -z [...]` run into a path -> counts map
 ---@param args string[] -- extra args after `diff --numstat -z`
 ---@param root string
 ---@return table<string, { additions: integer, deletions: integer }>
 local function numstat(args, root)
     local full = { "diff", "--numstat", "-z" }
     vim.list_extend(full, args)
-    return rev.parse_numstat(git(full, root) or "")
+    return rev.parse_numstat(
+        exec.git_or_empty(full, root, "counts decorate rows another read listed")
+    )
 end
 
 -- HEAD<->worktree counts through diff-index, which never writes the index (see
@@ -577,7 +581,8 @@ local function head_numstat(root, renames)
         pairing = "--no-renames"
     end
     local args = { "diff-index", "--numstat", "-z", pairing, "HEAD" }
-    return rev.parse_numstat(git(args, root) or "")
+    local why = "counts decorate rows another read listed; HEAD is unborn before the first commit"
+    return rev.parse_numstat(exec.git_or_empty(args, root, why))
 end
 
 -- whether `git diff` pairs renames in `root`: diff.renames, on unless set false.
@@ -1005,13 +1010,17 @@ local function restores_staged(entry)
     return entry.y == "D" and (entry.x == "M" or entry.x == "R")
 end
 
--- every path of a submodule HEAD<->worktree changes, both sides of a rename. no
--- pathspec, which would split rename pairs
+-- every path of a submodule HEAD<->worktree changes, both sides of a rename, or nil when
+-- the read failed. no pathspec, which would split rename pairs
 ---@param root string
----@return table<string, true>
+---@return table<string, true>|nil
 local function gitlink_paths(root)
+    local out = git({ "diff", "--raw", "-z", "HEAD" }, root)
+    if not out then
+        return nil
+    end
     local paths = {}
-    for _, f in ipairs(rev.parse_raw(git({ "diff", "--raw", "-z", "HEAD" }, root) or "")) do
+    for _, f in ipairs(rev.parse_raw(out)) do
         if f.old_mode == GITLINK or f.new_mode == GITLINK then
             paths[f.path] = true
             if f.previous_path then
@@ -1023,14 +1032,21 @@ local function gitlink_paths(root)
 end
 
 -- whether `entry` is a submodule HEAD<->worktree changes, looked up in `gitlinks` when
--- given, else read with its own diff
+-- given, else read with its own diff. a failed read is false with git's stderr
 ---@param root string
 ---@param entry differ.FileEntry
 ---@param gitlinks? table<string, true>
----@return boolean
+---@return boolean, string|nil err
 local function is_gitlink(root, entry, gitlinks)
     if not gitlinks then
-        local old_mode, new_mode = rev.parse_raw_modes(raw_line(root, { "HEAD" }, entry) or "")
+        local line, err = raw_line(root, { "HEAD" }, entry)
+        if err then
+            return false, err
+        end
+        if not line then
+            return false
+        end
+        local old_mode, new_mode = rev.parse_raw_modes(line)
         return old_mode == GITLINK or new_mode == GITLINK
     end
     if gitlinks[entry.path] then
@@ -1039,8 +1055,9 @@ local function is_gitlink(root, entry, gitlinks)
     return entry.previous_path ~= nil and gitlinks[entry.previous_path] == true
 end
 
--- why X refuses an entry, or nil. a restore-as-staged row takes nothing from HEAD, so
--- only a worktree row that discards to HEAD checks for a submodule
+-- why X refuses an entry, or nil. a restore-as-staged row takes nothing from HEAD, and
+-- an untracked one isn't in HEAD's diff, so only a row that discards to HEAD checks for a
+-- submodule, and refuses when that check can't be read
 ---@param keys differ.KeymapSet  -- the surface the refusal shows on
 ---@param root string
 ---@param entry differ.FileEntry
@@ -1049,10 +1066,15 @@ end
 ---@return string|nil
 local function discard_refusal(keys, root, entry, preview, gitlinks)
     local why = index_ops.discard_refusal(keys, entry)
-    if why or preview or restores_staged(entry) then
+    if why or preview or restores_staged(entry) or entry.x == "?" then
         return why
     end
-    if is_gitlink(root, entry, gitlinks) then
+    local submodule, err = is_gitlink(root, entry, gitlinks)
+    if err then
+        local lead = ("couldn't tell whether %s is a submodule"):format(entry.path)
+        return exec.with_stderr(lead, err)
+    end
+    if submodule then
         return index_ops.discard_refusal(keys, entry, GITLINK)
     end
     return nil
@@ -1521,7 +1543,8 @@ function M.panel(opts)
                 M.discard(panel_keys, root, entry, preview)
             end,
             discard_refusals = function(entries)
-                local gitlinks = {}
+                -- nil when the read failed: each entry then reads its own
+                local gitlinks = nil
                 if not preview then
                     gitlinks = gitlink_paths(root)
                 end
@@ -1599,15 +1622,20 @@ function M.panel(opts)
         end
         return st.mtime.sec .. "." .. st.mtime.nsec .. ":" .. st.size
     end
-    -- `reads` comes from the same refresh as the call, never an earlier one
+    -- `reads` comes from the same refresh as the call, never an earlier one. nil when the
+    -- status can't be read, so two failed reads in a row compare as no change
     ---@param reads? differ.git.Reads
+    ---@return string|nil
     local function git_signature(reads)
         if not stageable then
             return ""
         end
         reads = reads or {}
         local status = reads.status or git(STATUS_ARGS, root, READ_OPTS)
-        local sig = signature_status(status or "") .. "\0" .. (M.operation(root) or "")
+        if not status then
+            return nil
+        end
+        local sig = signature_status(status) .. "\0" .. (M.operation(root) or "")
         if active_entry then
             sig = sig .. "\0" .. row_signature(active_entry)
         end
@@ -1618,14 +1646,18 @@ function M.panel(opts)
     -- then path, each with its status (HEAD and the index blob among it) and file stat as
     -- they were. any change to either puts the row back in the walk
     local passed = { [false] = {}, [true] = {} } ---@type table<boolean, table<string, string>>
+    -- nil when the status can't be read, which never matches: the row stays in the walk
     ---@param entry differ.FileEntry
-    ---@return string
+    ---@return string|nil
     local function passed_key(entry)
         local row_args = vim.list_extend(
             { unpack(STATUS_ARGS) },
             { "--", entry.path, entry.previous_path }
         )
-        local status = git(row_args, root, READ_OPTS) or ""
+        local status = git(row_args, root, READ_OPTS)
+        if not status then
+            return nil
+        end
         return signature_status(status) .. "\0" .. row_signature(entry)
     end
     ---@type differ.panel.ReviewHooks
@@ -1657,7 +1689,13 @@ function M.panel(opts)
         -- with only a move isn't listed, so dw opens empty on it
         local_paths = function()
             local out = {}
-            for _, path in ipairs(rev.parse_paths(git({ "diff", "--name-only", "-z" }, root) or "")) do
+            local listed, err = git({ "diff", "--name-only", "-z" }, root)
+            if not listed then
+                local msg = exec.with_stderr("couldn't list the local changes", err)
+                notify(msg, vim.log.levels.ERROR)
+                return out
+            end
+            for _, path in ipairs(rev.parse_paths(listed)) do
                 out[path] = true
             end
             return out
