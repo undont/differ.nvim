@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening a PR without calling `setup()` crashed; every view now uses the default options when `setup()` was never called
+
+## [0.2.47] — 2026-12-09
+
 ### Changed
 
 - PR review no longer needs Go or make: the first PR command downloads a prebuilt sidecar and caches it under `stdpath("data")`. Install hooks can call `require("differ.sidecar").install()` to download early, and an existing `make go-build` hook keeps working
