@@ -47,6 +47,50 @@ describe("without setup()", function()
         require("differ.git").close()
     end)
 
+    it("opens a file view with the diff keymaps", function()
+        local v = require("differ").diff({
+            path = "a.lua",
+            old_text = "local x = 1\n",
+            new_text = "local x = 2\n",
+        })
+        local km = maps_of(v.columns[1].bufnr)
+        assert.is_not_nil(km["]c"])
+        assert.is_not_nil(km["g?"])
+        v:close()
+    end)
+
+    it("opens history with the history keymaps", function()
+        local root = helpers.fresh_repo()
+        helpers.write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        helpers.git(root, "commit", "-q", "-am", "bump")
+        vim.cmd.edit(root .. "/a.lua")
+
+        require("differ.git").history({})
+        local h = require("differ.history").current()
+        assert.is_true(h ~= nil and h:is_open())
+        assert.is_not_nil(maps_of(h.bufnr)["K"])
+        h:close()
+    end)
+
+    it("opens the merge tool with the merge keymaps", function()
+        local root = helpers.fresh_repo()
+        local git = helpers.git
+        git(root, "checkout", "-q", "-b", "feature")
+        helpers.write(root .. "/a.lua", "local x = 'theirs'\nreturn x\n")
+        git(root, "commit", "-q", "-am", "theirs")
+        git(root, "checkout", "-q", "main")
+        helpers.write(root .. "/a.lua", "local x = 'ours'\nreturn x\n")
+        git(root, "commit", "-q", "-am", "ours")
+        vim.system({ "git", "merge", "feature" }, { cwd = root }):wait()
+        vim.cmd.edit(root .. "/a.lua")
+
+        local merge = require("differ.merge")
+        merge.open({})
+        local s = assert(merge.current())
+        assert.is_not_nil(maps_of(s.result_buf)["]x"])
+        merge.close()
+    end)
+
     it("opens a PR view with the pr panel keymaps", function()
         local restore = stub_sidecar({
             get_pr = {
