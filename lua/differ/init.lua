@@ -13,6 +13,10 @@ M.config = nil
 ---@type table|nil
 M.user_opts = nil
 
+-- kept apart from M.config: health.lua reads a nil M.config as "setup() not called"
+---@type differ.Config|nil
+local resolved_defaults = nil
+
 -- register each `command_alias` as an ex-command routing to the `:Differ` dispatcher.
 -- a bad name (e.g. not starting uppercase) warns rather than aborting setup()
 ---@param alias string|string[]|nil
@@ -60,7 +64,13 @@ end
 -- return the resolved config, defaulting if setup() was never called
 ---@return differ.Config
 function M.get_config()
-    return M.config or config.defaults
+    if M.config then
+        return M.config
+    end
+    if not resolved_defaults then
+        resolved_defaults = config.resolve(nil)
+    end
+    return resolved_defaults
 end
 
 ---@class differ.DiffSpec

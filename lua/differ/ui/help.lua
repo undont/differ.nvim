@@ -28,14 +28,11 @@ function M.key(keys, action)
     return M.fmt(spec)
 end
 
--- a surface's resolved keymaps, for call sites with no view or panel in reach.
--- before setup the config is the flat defaults, which have no surface subtables
+-- a surface's resolved keymaps, for call sites with no view or panel in reach
 ---@param surface "diff"|"panel"|"history"|"merge"
 ---@return differ.KeymapSet
 function M.keys(surface)
-    local keys = require("differ").get_config().keymaps[surface]
-        or require("differ.config").defaults.keymaps
-    return keys --[[@as differ.KeymapSet]]
+    return require("differ").get_config().keymaps[surface] --[[@as differ.KeymapSet]]
 end
 
 -- two related actions sharing a row: `label`'s %s is "a_word / b_word" when both are

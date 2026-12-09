@@ -1667,10 +1667,8 @@ local function lay_out(root, relpath, model, layout, files)
     end
 
     -- nav + take-this resolution live on the result buffer (the working surface), from
-    -- the configurable merge keymaps; falls back to the flat defaults when setup
-    -- wasn't called, like the diff view does
-    local cfg = require("differ").get_config()
-    local km = (cfg.keymaps.merge or require("differ.config").defaults.keymaps) --[[@as differ.KeymapSet]]
+    -- the configurable merge keymaps
+    local km = require("differ").get_config().keymaps.merge --[[@as differ.KeymapSet]]
 
     local held = {} -- the maps bound below, so close hands back exactly these
     local file_index
