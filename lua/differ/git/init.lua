@@ -955,7 +955,8 @@ local function live_status(root, entry, preview)
 end
 
 -- the notice a zero-hunk entry opens on, or nil when it's stale (committed, staged
--- away or reverted outside differ) and the caller should re-source instead.
+-- away or reverted outside differ) and the caller should re-source instead. a failed
+-- read opens on git's error
 ---@param root string
 ---@param entry differ.FileEntry
 ---@param model differ.DiffModel
@@ -967,12 +968,22 @@ local function empty_notice(root, entry, model, args)
     if entry.status == "?" then
         return live_status(root, entry) == entry.status and empty_or_not or nil
     end
-    local out = raw_line(root, args, entry)
+    local unread = ("Couldn't read %s's change"):format(entry.path)
+    local out, err = raw_line(root, args, entry)
+    if err then
+        return exec.with_stderr(unread, err)
+    end
     if not out then
         -- a row changed on both sides whose worktree is back to HEAD: the staged change
         -- is real, it just has no HEAD<->worktree diff to show
-        if entry.x ~= " " and entry.y ~= " " and raw_line(root, { "--cached" }, entry) then
-            return "Staged changes the worktree has put back"
+        if entry.x ~= " " and entry.y ~= " " then
+            local staged, cached_err = raw_line(root, { "--cached" }, entry)
+            if cached_err then
+                return exec.with_stderr(unread, cached_err)
+            end
+            if staged then
+                return "Staged changes the worktree has put back"
+            end
         end
         -- status lists a clean-filtered file whose cleaned content matches the index
         if content_ops.has_clean_attr(root, entry.path) and live_status(root, entry) then
