@@ -235,6 +235,7 @@ function M.blob(root, name)
         end
         return { sha = object.sha, text = object.text }
     end
+    -- absent and failed both read as nil, which every caller takes as unreadable
     local out = git_raw({ "cat-file", "--batch" }, root, name .. "\n")
     if not out then
         return nil

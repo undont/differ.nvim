@@ -116,9 +116,9 @@ end
 -- does a local branch of this name already exist?
 ---@param root string
 ---@param ref string
----@return boolean
+---@return boolean|nil exists, string|nil err
 local function has_branch(root, ref)
-    return git({ "rev-parse", "--verify", "--quiet", "refs/heads/" .. ref }, root) ~= nil
+    return exec.git_succeeds({ "rev-parse", "--verify", "--quiet", "refs/heads/" .. ref }, root)
 end
 
 -- a fork PR's head branch lives on the contributor's repo, so origin carries it only
@@ -140,8 +140,14 @@ local function checkout_pull_ref(root, ref, number, fetch_err)
     if perr then
         return false, fetch_err
     end
-    local args = has_branch(root, ref) and { "checkout", ref }
-        or { "checkout", "-b", ref, "FETCH_HEAD" }
+    local exists, berr = has_branch(root, ref)
+    if exists == nil then
+        return false, berr
+    end
+    local args = { "checkout", "-b", ref, "FETCH_HEAD" }
+    if exists then
+        args = { "checkout", ref }
+    end
     local _, cerr = git(args, root)
     if cerr then
         return false, cerr
@@ -182,9 +188,10 @@ local function resolve_ref(ref, root)
     if ref.kind ~= "merge_base" then
         return ref
     end
-    local out = git({ "merge-base", ref.base, ref.head }, root)
+    local out, err = git({ "merge-base", ref.base, ref.head }, root)
     if not out then
-        notify(("no merge-base between %s and %s"):format(ref.base, ref.head), vim.log.levels.ERROR)
+        local lead = ("no merge-base between %s and %s"):format(ref.base, ref.head)
+        notify(exec.with_stderr(lead, err), vim.log.levels.ERROR)
         return nil
     end
     return { kind = "rev", rev = chomp(out), label = ref.label }
@@ -288,10 +295,18 @@ end
 -- since `git diff` writes refreshed stat data back to the index, which wakes the
 -- session's git-dir watcher
 ---@param root string
----@return string[]
+---@return string[]|nil paths, string|nil err
 function M.conflicted(root)
-    local out = git({ "diff-files", "--name-only", "--diff-filter=U", "-z" }, root)
-    return out and rev.parse_unmerged(out) or {}
+    local out, err = git({ "diff-files", "--name-only", "--diff-filter=U", "-z" }, root)
+    if not out then
+        return nil, err
+    end
+    return rev.parse_unmerged(out)
+end
+
+---@param err string|nil  -- a failed M.conflicted's
+function M.report_conflicts_err(err)
+    notify(exec.with_stderr("couldn't list conflicts", err), vim.log.levels.ERROR)
 end
 
 M.operation, M.operation_label = operation_ops.current, operation_ops.label
@@ -299,10 +314,13 @@ M.operation_theirs = operation_ops.theirs_name
 
 -- repo-relative paths of untracked files, respecting .gitignore, in git's order
 ---@param root string
----@return string[]
+---@return string[] paths, string|nil err
 function M.untracked(root)
-    local out = git({ "ls-files", "--others", "--exclude-standard", "-z" }, root)
-    return out and rev.parse_paths(out) or {}
+    local out, err = git({ "ls-files", "--others", "--exclude-standard", "-z" }, root)
+    if not out then
+        return {}, err
+    end
+    return rev.parse_paths(out)
 end
 
 -- untracked line counts, keyed by repo path and invalidated by the file's own
@@ -380,9 +398,13 @@ end
 -- it's a root commit (so the commit lists/reads as pure adds). history
 ---@param root string
 ---@param sha string
----@return differ.git.Ref
+---@return differ.git.Ref|nil parent, string|nil err
 local function parent_or_empty(root, sha)
-    local has_parent = git({ "rev-parse", "--verify", "--quiet", sha .. "^" }, root)
+    local has_parent, err =
+        exec.git_succeeds({ "rev-parse", "--verify", "--quiet", sha .. "^" }, root)
+    if has_parent == nil then
+        return nil, err
+    end
     if has_parent then
         return { kind = "rev", rev = sha .. "^", label = sha:sub(1, 7) .. "^" }
     end
@@ -408,14 +430,18 @@ end
 -- history): the commit diffed against its parent (or the empty tree for a root commit)
 ---@param root string
 ---@param sha string
----@return differ.FileEntry[]
+---@return differ.FileEntry[] entries, string|nil err
 function M.commit_files(root, sha)
+    local parent, err = parent_or_empty(root, sha)
+    if not parent then
+        return {}, err
+    end
     local source = {
-        old = parent_or_empty(root, sha),
+        old = parent,
         new = { kind = "rev", rev = sha, label = sha:sub(1, 7) },
     }
     -- the sha came from git's own log, so there's no revspec here to mistype
-    return (M.file_entries(source, root))
+    return M.file_entries(source, root)
 end
 
 -- resolve a source's refs to concrete revs (merge_base -> rev). returns nil if a
@@ -504,6 +530,13 @@ local head_branch = M.head_branch
 ---@field head? string -- the HEAD commit, nil on an unborn branch
 ---@field branch? string -- nil on a detached HEAD
 ---@field status? string -- raw STATUS_ARGS output, part of the change signature
+
+---@class differ.git.ExternalRead -- a watcher refresh's background read
+---@field sections differ.panel.Section[]
+---@field reads differ.git.Reads
+---@field err? string -- the listing's
+---@field conflicted? string[] -- nil when unread
+---@field conflicts_err? string
 
 -- every worktree status read. its output is part of the change signature, so every
 -- signature producer reads this same format. `--no-ahead-behind` skips the upstream
@@ -601,6 +634,7 @@ end
 ---@param root string
 ---@return boolean
 local function diff_renames(root)
+    -- exit 1 is unset
     local out = git({ "config", "--get", "--type=bool", "diff.renames" }, root)
     return not (out and vim.trim(out) == "false")
 end
@@ -634,7 +668,11 @@ function M.file_entries(source, root)
         }
     end
     if source.new.kind == "worktree" then
-        for _, path in ipairs(M.untracked(root)) do
+        local untracked, untracked_err = M.untracked(root)
+        if untracked_err then
+            return {}, untracked_err
+        end
+        for _, path in ipairs(untracked) do
             out[#out + 1] = {
                 path = path,
                 status = "?",
@@ -1049,6 +1087,7 @@ end
 ---@param root string
 ---@return table<string, true>|nil
 local function gitlink_paths(root)
+    -- nil makes X refuse: it can't tell what's a submodule
     local out = git({ "diff", "--raw", "-z", "HEAD" }, root)
     if not out then
         return nil
@@ -1348,9 +1387,10 @@ end
 
 -- the configured base branch resolved to a ref, for the `base` shortcut.
 -- explicit config wins; else the remote's default (origin/HEAD -> "origin/main");
--- else the first of main/master that exists. nil when none resolve
+-- else the first of main/master that exists. nil when none resolve, with err when a
+-- read failed
 ---@param root string
----@return string|nil
+---@return string|nil ref, string|nil err
 local function base_ref(root)
     local cfg = require("differ").get_config()
     if cfg.base and cfg.base ~= "" then
@@ -1361,7 +1401,11 @@ local function base_ref(root)
         return chomp(out) -- e.g. "origin/main"
     end
     for _, name in ipairs({ "main", "master" }) do
-        if git({ "rev-parse", "--verify", "--quiet", name }, root) then
+        local exists, err = exec.git_succeeds({ "rev-parse", "--verify", "--quiet", name }, root)
+        if exists == nil then
+            return nil, err
+        end
+        if exists then
             return name
         end
     end
@@ -1376,7 +1420,10 @@ function M.resolve_base()
     if not root then
         return nil
     end
-    local base = base_ref(root)
+    local base, err = base_ref(root)
+    if err then
+        return notify(exec.with_stderr("couldn't resolve a base branch", err), vim.log.levels.ERROR)
+    end
     if not base then
         return notify("couldn't resolve a base branch (set `base` in config)", vim.log.levels.WARN)
     end
@@ -1801,6 +1848,7 @@ function M.panel(opts)
         end
         -- a reopen after an op here reads a row the op may have finished: with nothing
         -- staged or nothing on top any more, the whole change takes over
+        -- an unread row falls to retarget_view, which reports a failed listing
         local live = live_row(root, entry)
         if live then
             entry = vim.tbl_extend("force", entry, { x = live.x, y = live.y })
@@ -1810,6 +1858,7 @@ function M.panel(opts)
             return
         end
         local focus_line, focus_col = view:cursor_new_line()
+        -- a nil reads.status makes git_signature re-read; only the branch label is lost
         local _, reads = read_status(root)
         local at_index = index_path(entry)
         local prev = nil ---@type string|nil
@@ -2063,7 +2112,7 @@ function M.panel(opts)
 
     -- refresh_external's screen half: repaint the list from a background read, then
     -- re-source the open diff so it reflects the new state too rather than staying frozen
-    ---@param read { sections: differ.panel.Section[], reads: differ.git.Reads, conflicted: string[] }
+    ---@param read differ.git.ExternalRead
     local function land_external(read)
         local reads = panel:relist(read.sections, read.reads)
         if not panel:is_alive() then
@@ -2071,7 +2120,11 @@ function M.panel(opts)
         end
         -- a merge started under a live session runs no command, so the dispatch gate
         -- never sees it
-        M.notify_conflicts(root, read.conflicted)
+        if read.conflicted then
+            M.notify_conflicts(root, read.conflicted)
+        elseif read.conflicts_err then
+            M.report_conflicts_err(read.conflicts_err)
+        end
         if retarget_view(true, reads) then
             return
         end
@@ -2108,12 +2161,24 @@ function M.panel(opts)
             if call ~= external_calls then
                 return nil
             end
+            -- a nil listing makes list_sections re-read and report
             local listing = git(STATUS_ARGS, root, READ_OPTS)
             if git_signature({ status = listing }) == last_sig then
                 return nil
             end
             local live, reads, err = list_sections(listing)
-            return { sections = live, reads = reads, err = err, conflicted = M.conflicted(root) }
+            -- a failed listing is the one report, so its conflicts go unread
+            local conflicted, conflicts_err
+            if not err then
+                conflicted, conflicts_err = M.conflicted(root)
+            end
+            return {
+                sections = live,
+                reads = reads,
+                err = err,
+                conflicted = conflicted,
+                conflicts_err = conflicts_err,
+            }
         end, function(ok, read)
             if not ok then
                 error(read, 0)
@@ -2502,11 +2567,21 @@ function M.range_history(opts)
             return M.commit_message(root, commit.sha)
         end,
         expand = function(commit)
-            return M.commit_files(root, commit.sha)
+            local files, list_err = M.commit_files(root, commit.sha)
+            if list_err then
+                local lead = ("couldn't list %s's files"):format(commit.short)
+                notify(exec.with_stderr(lead, list_err), vim.log.levels.ERROR)
+            end
+            return files
         end,
         on_file = function(commit, entry)
+            local parent, parent_err = parent_or_empty(root, commit.sha)
+            if not parent then
+                local lead = ("couldn't read %s's parent"):format(commit.short)
+                return notify(exec.with_stderr(lead, parent_err), vim.log.levels.ERROR)
+            end
             local source = {
-                old = parent_or_empty(root, commit.sha),
+                old = parent,
                 new = { kind = "rev", rev = commit.sha, label = commit.short },
             }
             local model = M.model(source, root, entry, branch)

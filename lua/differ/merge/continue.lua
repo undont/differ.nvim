@@ -38,10 +38,12 @@ local function report(root, op, action, ok, output, cancelled)
         end
         return
     end
-    if now and #git.conflicted(root) > 0 then
+    -- unread, git's own failure is the report here; after_operation reports the listing
+    local conflicted = now and git.conflicted(root)
+    if conflicted and #conflicted > 0 then
         return
     end
-    local empty = now and git_op.empty_pick(root)
+    local empty = conflicted and git_op.empty_pick(root)
     if empty then
         -- a cherry-pick's continue refuses an empty pick; a rebase's drops it
         local how = op == "rebase" and "continue to drop it" or "skip to drop it"
@@ -91,7 +93,12 @@ local function resolved(root)
     if not require("differ.merge").settle() then
         return false
     end
-    local left = #require("differ.git").conflicted(root)
+    local conflicted, err = require("differ.git").conflicted(root)
+    if not conflicted then
+        require("differ.git").report_conflicts_err(err)
+        return false
+    end
+    local left = #conflicted
     if left == 0 then
         return true
     end
@@ -105,9 +112,13 @@ end
 -- the conflicted files left, counting the merge tool's open file by its buffer: the index
 -- keeps it conflicted until settle() stages it
 ---@param root string
----@return integer
+---@return integer|nil
 local function conflicts_left(root)
-    local conflicted = require("differ.git").conflicted(root)
+    local conflicted, err = require("differ.git").conflicted(root)
+    if not conflicted then
+        require("differ.git").report_conflicts_err(err)
+        return nil
+    end
     local s = require("differ.merge").current()
     if not s or s.root ~= root then
         return #conflicted
@@ -240,13 +251,21 @@ local function settle_without_operation(root)
     if s and s.root ~= root then
         s = nil
     end
-    if not s and #git.conflicted(root) == 0 then
+    local conflicted, err = git.conflicted(root)
+    if not conflicted then
+        return git.report_conflicts_err(err)
+    end
+    if not s and #conflicted == 0 then
         return notify("no merge, rebase, cherry-pick, revert or am in progress")
     end
     if s and not merge.settle() then
         return
     end
-    local left = #git.conflicted(root)
+    conflicted, err = git.conflicted(root)
+    if not conflicted then
+        return git.report_conflicts_err(err)
+    end
+    local left = #conflicted
     if left > 0 then
         return notify(("%s left"):format(plural(left, "conflicted file")), vim.log.levels.WARN)
     end
@@ -270,7 +289,10 @@ function M.pick_resolved(root)
     if not op then
         return settle_without_operation(root)
     end
-    show(root, op, conflicts_left(root))
+    local left = conflicts_left(root)
+    if left then
+        show(root, op, left)
+    end
 end
 
 -- the picker, continue first

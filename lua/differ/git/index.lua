@@ -176,6 +176,7 @@ function M.index_entry(root, at, path)
     if path ~= at then
         args[#args + 1] = path
     end
+    -- absent and failed both read as nil, and every caller refuses its write on nil
     local out = git(args, root)
     if not out then
         return nil

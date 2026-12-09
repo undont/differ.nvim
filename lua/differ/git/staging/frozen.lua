@@ -278,6 +278,7 @@ local function frozen_staging(ctx, entry, model, staged, reopen, place)
             return text == nil or put(text, mode)
         end
         if check then
+            -- a failed --check is the patch no longer applying; nothing is written
             if p ~= "" and not gitmod().revert_patch(ctx.root, p, true) then
                 notify(FILE_CHANGED, vim.log.levels.WARN)
                 return false, true

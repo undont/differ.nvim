@@ -90,6 +90,7 @@ end
 ---@param stage_index fun(): boolean
 ---@return boolean
 local function revert_worktree(ctx, entry, p, stage_index)
+    -- a failed --check is the patch no longer applying; nothing is written
     if not gitmod().revert_patch(ctx.root, p, true) then
         notify(FILE_CHANGED, vim.log.levels.WARN)
         return false

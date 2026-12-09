@@ -1075,6 +1075,33 @@ describe(":Differ mergetool resolution", function()
         )
     end)
 
+    it("keeps the session when the next file's conflicts can't be listed", function()
+        local root = conflict_repo_two()
+        vim.cmd.edit(root .. "/f.txt")
+        merge.open({})
+        local s = merge.current()
+        -- the step's own listing reads, the one laying out the next file fails
+        local git_src = require("differ.git")
+        local conflicted, calls = git_src.conflicted, 0
+        git_src.conflicted = function(...)
+            calls = calls + 1
+            if calls > 1 then
+                return nil, "fatal: index file corrupt"
+            end
+            return conflicted(...)
+        end
+        _G.notifs = {}
+        local ok, err = pcall(fire, s.result_buf, "differ: next conflicted file")
+        git_src.conflicted = conflicted
+        assert(ok, err)
+        assert.are.equal(1, #_G.notifs)
+        assert.matches("couldn't list conflicts: fatal: index file corrupt", _G.notifs[1].msg)
+        assert.are.equal(vim.log.levels.ERROR, _G.notifs[1].level)
+        assert.are.equal(s, merge.current())
+        assert.are.equal("f.txt", s.path)
+        assert.is_true(vim.api.nvim_win_is_valid(s.result_win))
+    end)
+
     ---@param s table
     ---@param marker string  -- the line to delete
     local function drop_marker(s, marker)
