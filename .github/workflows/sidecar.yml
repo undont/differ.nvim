@@ -1,0 +1,96 @@
+name: Sidecar
+
+# publishes the prebuilt sidecar the plugin downloads, as a `sidecar-<hash>` release named
+# by lua/differ/sidecar/hash.lua. the hash covers only the go sources, so a push that
+# leaves them alone finds its release already there and stops. these releases sit beside
+# the `v*` ones and never become latest; release.yml and GO_VERSION match `v*` only
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - go.mod
+      - go.sum
+      - cmd/**
+      - internal/**
+      - lua/differ/sidecar/hash.lua
+      - Makefile
+      - .github/workflows/sidecar.yml
+  workflow_dispatch:
+
+concurrency:
+  group: sidecar
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the committed hash
+        id: hash
+        run: |
+          make sidecar-hash
+          if [ -n "$(git status --porcelain lua/differ/sidecar/hash.lua)" ]; then
+            git diff lua/differ/sidecar/hash.lua
+            echo "::error::the committed sidecar hash is stale; run 'make sidecar-hash' and commit the result"
+            exit 1
+          fi
+          hash=$(sed -n 's/^return "\(.*\)"$/\1/p' lua/differ/sidecar/hash.lua)
+          echo "tag=sidecar-$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Check for an existing release
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.hash.outputs.tag }}
+        run: |
+          # gh release create uploads assets to a draft and publishes it last, so a failed
+          # upload leaves a draft that would otherwise make every later run skip this hash
+          state=$(gh release view "$TAG" --json isDraft,assets --jq '
+            if .isDraft then "draft"
+            elif any(.assets[]; .name == "checksums.txt") then "published"
+            else "incomplete" end' 2>/dev/null || echo missing)
+          case "$state" in
+            published)
+              echo "$TAG is already published"
+              echo "found=true" >> "$GITHUB_OUTPUT"
+              ;;
+            draft)
+              echo "deleting the draft $TAG left by an earlier run"
+              cleanup=""
+              if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+                cleanup="--cleanup-tag"
+              fi
+              gh release delete "$TAG" --yes $cleanup
+              ;;
+            incomplete)
+              echo "::error::$TAG is published without checksums.txt; delete it by hand and re-run"
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/setup-go@v5
+        if: steps.existing.outputs.found != 'true'
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        if: steps.existing.outputs.found != 'true'
+        run: make sidecar-dist
+
+      - name: Publish
+        if: steps.existing.outputs.found != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.hash.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --notes "prebuilt differ-sidecar for the go sources hashed as ${TAG#sidecar-}, built from $GITHUB_SHA by the sidecar workflow" \
+            --latest=false

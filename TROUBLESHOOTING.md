@@ -6,9 +6,17 @@ Working out what's wrong, and the edge cases in how differ interacts with lazy-l
 
 `:checkhealth differ` is the first thing to run. It reports the Neovim floor and `termguicolors`, git, the options you passed to `setup()`, the resolved sidecar binary and whether it completes a handshake, and whether a GitHub token is available. A sidecar that died during the session is reported there too, with the last thing it wrote.
 
-`:Differ sidecar` is the narrower diagnostic. It tells a sidecar that was never built (`make go-build`) apart from a protocol mismatch or a `gh` auth failure, and it's the only thing that reports which binary is actually running. A binary left stale by a missing update hook is the case it earns its keep on: the handshake only rejects one whose wire protocol has moved, so an otherwise-current sidecar fails later, as `unknown method` on the first call into something it doesn't have.
+`:Differ sidecar` is the narrower diagnostic. It tells a sidecar that couldn't be downloaded or built apart from a protocol mismatch or a `gh` auth failure, and it's the only thing that reports which binary is actually running. A `bin/differ-sidecar` built from older Go sources is skipped in favour of the download, but a `sidecar_bin` is used as given: the handshake only rejects one whose wire protocol has moved, so an otherwise-current sidecar fails later, as `unknown method` on the first call into something it doesn't have.
 
 `:Differ sidecar stop` ends the supervised process; the next PR command starts a fresh one.
+
+## The sidecar won't download
+
+The first PR command downloads the sidecar for the plugin's version from the `sidecar-<hash>` GitHub release, where `<hash>` is in `lua/differ/sidecar/hash.lua`. It lands in `stdpath("data")/differ/sidecar/<hash>/differ-sidecar`, and only once its sha256 matches the release's `checksums.txt`; a checksum mismatch leaves nothing behind. Deleting that directory forces a fresh download.
+
+A download fails when `curl` isn't on `PATH`, when GitHub can't be reached, or on a platform with no prebuilt binary (only linux and macOS on amd64 and arm64 have one). The error names the cause; the way round any of them is to [build from source](README.md#build-from-source) (`:h differ-installation-build-from-source`) or point `sidecar_bin` at a binary.
+
+"the sidecar for this version isn't published yet" means no release exists for that hash, usually on a commit just ahead of its release build. differ then builds the sidecar itself with `make go-build` when Go and make are on `PATH` and the plugin directory is writable; otherwise run it by hand in a writable checkout, or use `sidecar_bin`.
 
 ## Review threads look stale
 

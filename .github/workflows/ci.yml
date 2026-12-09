@@ -48,6 +48,26 @@ jobs:
       - name: Build demo fixture sidecar
         run: make demo-build
 
+  # lua/differ/sidecar/hash.lua names the release the plugin downloads, so a go change
+  # without the regenerated hash would ship a plugin asking for the wrong binary. this
+  # only checks, it never commits (see vimdoc.yml for why)
+  sidecar-hash:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Regenerate the sidecar hash
+        run: make sidecar-hash
+
+      - name: Check it matches what's committed
+        run: |
+          # --porcelain, not `git diff`: it also catches the file missing from the commit
+          if [ -n "$(git status --porcelain lua/differ/sidecar/hash.lua)" ]; then
+            git status --short lua/differ/sidecar/hash.lua
+            echo "::error::the sidecar hash is stale; run 'make sidecar-hash' and commit the result"
+            exit 1
+          fi
+
   gql-validate:
     runs-on: ubuntu-latest
     steps:

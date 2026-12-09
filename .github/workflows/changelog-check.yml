@@ -30,7 +30,7 @@ jobs:
       # second release land and leave two releases' entries in one section
       - name: Close off the last release
         run: |
-          LATEST=$(git tag --sort=-v:refname | head -1)
+          LATEST=$(git tag --list 'v*' --sort=-v:refname | head -1)
           [ -n "$LATEST" ] || exit 0
 
           unreleased=$(git show HEAD:CHANGELOG.md |
