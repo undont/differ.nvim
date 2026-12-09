@@ -1940,14 +1940,14 @@ function M.panel(opts)
     -- the current changed-file entries for a path: an external op (lazygit) can move it
     -- to another section or out of the change set
     ---@param path string
-    ---@return differ.FileEntry[] entries, differ.git.Reads reads
+    ---@return differ.FileEntry[] entries, differ.git.Reads reads, string|nil err
     local function entries_for_path(path)
         local out = {}
-        local live, _, reads
+        local live, err, reads
         if preview then
-            live, _, reads = M.staged_sections(root)
+            live, err, reads = M.staged_sections(root)
         else
-            live, _, reads = M.status_sections(root, nil, renames)
+            live, err, reads = M.status_sections(root, nil, renames)
         end
         for _, sec in ipairs(live) do
             for _, e in ipairs(sec.entries) do
@@ -1956,7 +1956,7 @@ function M.panel(opts)
                 end
             end
         end
-        return out, reads
+        return out, reads, err
     end
 
     -- the refreshed list's row for `path`, or nil once it has left the change set
@@ -1989,8 +1989,13 @@ function M.panel(opts)
         if reads then
             pick = listed(active_entry.path)
         else
-            local entries
-            entries, reads = entries_for_path(active_entry.path)
+            local entries, err
+            entries, reads, err = entries_for_path(active_entry.path)
+            if err then
+                -- the view keeps what it showed, so no caller lands elsewhere
+                notify(exec.with_stderr("couldn't list changes", err), vim.log.levels.ERROR)
+                return true
+            end
             pick = entries[1]
         end
         local was = active_entry
@@ -2036,7 +2041,11 @@ function M.panel(opts)
     -- file on screen in the new listing, else the nearest one
     set_preview = function(on)
         if on then
-            local _, staged_total = nonempty_sections((M.staged_sections(root)))
+            local staged, err = M.staged_sections(root)
+            if err then
+                return notify(exec.with_stderr("couldn't list changes", err), vim.log.levels.ERROR)
+            end
+            local _, staged_total = nonempty_sections(staged)
             if staged_total == 0 then
                 return notify("nothing staged to preview")
             end
