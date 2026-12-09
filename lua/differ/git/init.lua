@@ -448,6 +448,8 @@ function M.model(source, root, file, head)
     ---@param path string
     ---@return string
     local function side(ref, path)
+        -- absent and failed both read as nil, so a failed side shows as an add or delete:
+        -- the listing's own read reports a broken repo
         if ref.kind == "index" and file.index_sha then
             local blob = content_ops.blob(root, file.index_sha)
             if not blob then
@@ -469,22 +471,31 @@ function M.model(source, root, file, head)
 end
 
 -- the full commit message (subject + body) for `sha`, for the history details
--- float. read on demand (a keypress), so a synchronous local git call is fine
+-- float, or nil when the read failed, which is reported. read on demand (a keypress),
+-- so a synchronous local git call is fine
 ---@param root string
 ---@param sha string
----@return string
+---@return string|nil
 function M.commit_message(root, sha)
-    local out = git({ "show", "-s", "--format=%B", sha }, root)
-    return out and chomp(out) or ""
+    local out, err = git({ "show", "-s", "--format=%B", sha }, root)
+    if not out then
+        local lead = ("couldn't read %s's message"):format(sha:sub(1, 7))
+        notify(exec.with_stderr(lead, err), vim.log.levels.ERROR)
+        return nil
+    end
+    return chomp(out)
 end
 
 -- the current branch name (for the buffer statusline), or nil on a detached HEAD
 ---@param root string
 ---@return string|nil
 function M.head_branch(root)
-    local out = git({ "rev-parse", "--abbrev-ref", "HEAD" }, root)
-    local name = out and chomp(out) or nil
-    return (name and name ~= "HEAD") and name or nil
+    local why = "a label only; HEAD is unborn before the first commit"
+    local name = chomp(exec.git_or_empty({ "rev-parse", "--abbrev-ref", "HEAD" }, root, why))
+    if name == "" or name == "HEAD" then
+        return nil
+    end
+    return name
 end
 local head_branch = M.head_branch
 

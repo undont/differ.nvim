@@ -1,6 +1,7 @@
 -- a git read that fails is reported or refused, never taken as an empty answer
 local git_src = require("differ.git")
 local exec = require("differ.git.exec")
+local content = require("differ.git.content")
 local helpers = require("test.nvim.git.helpers")
 local git = helpers.git
 local write = helpers.write
@@ -122,5 +123,67 @@ describe("failed reads", function()
         local msg = _G.notifs[#_G.notifs].msg
         assert.is_truthy(msg:find("couldn't list the local changes", 1, true))
         p:close()
+    end)
+
+    it("reports a commit message it can't read", function()
+        local root = fresh_repo()
+        _G.notifs = {}
+        assert.is_nil(git_src.commit_message(root, "0123456789abcdef"))
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(msg:find("couldn't read 0123456's message", 1, true))
+    end)
+
+    it("reads no branch in a repo with no commits, quietly", function()
+        local root = unborn_repo()
+        _G.notifs = {}
+        assert.is_nil(git_src.head_branch(root))
+        assert.are.same({}, _G.notifs)
+    end)
+
+    it("reports a take whose conflict stages it can't read", function()
+        local root = fresh_repo()
+        _G.notifs = {}
+        moved_away(root, function()
+            require("differ.merge.whole").take({ root = root, path = "a.lua" }, "ours")
+        end)
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(
+            msg:find("take ours failed: couldn't read a.lua's conflict stages", 1, true)
+        )
+    end)
+
+    it("counts staged content it can't read as unheld", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        git(root, "add", "a.lua")
+        local whole_file = require("differ.git.staging.whole_file")
+        local ctx = { root = root }
+        local entry = entry_for(root, "a.lua")
+        assert.is_false(whole_file.live_mode_hidden(ctx, entry))
+        assert.is_false(whole_file.unheld_entry(ctx, entry))
+        moved_away(root, function()
+            assert.is_true(whole_file.live_mode_hidden(ctx, entry))
+            assert.is_true(whole_file.unheld_entry(ctx, entry))
+        end)
+    end)
+
+    it("refuses whole-file staging when the index can't be read", function()
+        local root = fresh_repo()
+        git(root, "rm", "-q", "a.lua")
+        local ctx = {
+            root = root,
+            keys = require("differ.ui.help").keys("diff"),
+            refresh = function() end,
+            retarget = function() end,
+        }
+        local entry = entry_for(root, "a.lua")
+        local model = git_src.model({ old = content.HEAD, new = content.INDEX }, root, entry)
+        local staging = require("differ.git.staging.frozen").for_index(ctx, entry, model, false)
+        _G.notifs = {}
+        moved_away(root, function()
+            assert.is_false(staging.apply(model, nil, false))
+        end)
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(msg:find("couldn't read the index", 1, true))
     end)
 end)

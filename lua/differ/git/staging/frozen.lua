@@ -23,7 +23,7 @@ local whole_file_revert, unheld_entry = whole_file.whole_file_revert, whole_file
 local stage_prompt = whole_file.stage_prompt
 local kind_of, no_lines, symlink_add =
     whole_file.kind_of, whole_file.no_lines, whole_file.symlink_add
-local mode_hidden, live_modes = whole_file.mode_hidden, whole_file.live_modes
+local live_mode_hidden = whole_file.live_mode_hidden
 local diff_view = require("differ.git.staging.diff_view")
 local hides_staged, select_refusal = diff_view.hides_staged, diff_view.select_refusal
 local selected = require("differ.git.staging.selection")
@@ -227,7 +227,7 @@ local function frozen_staging(ctx, entry, model, staged, reopen, place)
             return false
         end
         -- an emptied add leaves the index, and its mode with it
-        if text == "" and entry.x == "A" and mode_hidden(live_modes(ctx, entry)) then
+        if text == "" and entry.x == "A" and live_mode_hidden(ctx, entry) then
             notify(select_refusal(ctx.keys, "unheld", op), vim.log.levels.WARN)
             return false, true
         end
@@ -317,12 +317,15 @@ end
 local function snapshot_staging(ctx, entry, reopen)
     local paths = entry_paths(entry)
     local function ls_files()
-        return git(vim.list_extend({ "ls-files", "-s", "-z", "--" }, paths), ctx.root) or ""
+        return git(vim.list_extend({ "ls-files", "-s", "-z", "--" }, paths), ctx.root)
     end
-    local listed = ls_files()
+    -- nil when the index couldn't be read: s and u then refuse
+    local listed, listed_err = ls_files()
     local held = {} ---@type table<string, string> -- path -> update-index cacheinfo
-    for mode, sha, path in listed:gmatch("(%d+) (%x+) %d+\t([^%z]+)") do
-        held[path] = ("%s,%s,%s"):format(mode, sha, path)
+    if listed then
+        for mode, sha, path in listed:gmatch("(%d+) (%x+) %d+\t([^%z]+)") do
+            held[path] = ("%s,%s,%s"):format(mode, sha, path)
+        end
     end
     ---@param reverse boolean
     local function stage(reverse)
@@ -351,13 +354,19 @@ local function snapshot_staging(ctx, entry, reopen)
             return unheld_entry(ctx, entry)
         end,
         apply = function(_, _, reverse)
-            if ls_files() ~= listed then
+            local now, err = ls_files()
+            if not (listed and now) then
+                local msg = exec.with_stderr("couldn't read the index", listed_err or err)
+                notify(msg, vim.log.levels.ERROR)
+                return false
+            end
+            if now ~= listed then
                 notify("the index changed outside differ: re-reading", vim.log.levels.WARN)
                 vim.schedule(reopen)
                 return false
             end
             local ok = stage(reverse)
-            listed = ls_files()
+            listed, listed_err = ls_files()
             return ok
         end,
     }
@@ -563,7 +572,7 @@ local function for_index(ctx, entry, model, preview)
         staging.unheld = function(m, idx)
             -- an add is one hunk against an empty HEAD: u empties it, and the entry
             -- leaves the index with a mode the file may not have
-            if entry.x == "A" and mode_hidden(live_modes(ctx, entry)) then
+            if entry.x == "A" and live_mode_hidden(ctx, entry) then
                 return true
             end
             local drift, work = drift_of(m)
@@ -767,7 +776,8 @@ end
 
 -- u in a whole-file local view: the index takes HEAD's side where it holds what the
 -- worktree doesn't. an add goes, a binary takes HEAD's blob, and a mode HEAD's mode,
--- keeping the staged content. nil when the index holds nothing of the kind
+-- keeping the staged content. nil when the index holds nothing of the kind, or when
+-- its mode can't be read, which is reported
 ---@param ctx differ.git.StagingCtx
 ---@param entry differ.FileEntry
 ---@param model differ.DiffModel  -- index<->worktree
@@ -778,8 +788,16 @@ local function local_file_unstage(ctx, entry, model)
             return index_ops.unstage(ctx.root, entry.path)
         end
     end
-    local head_mode, index_mode =
-        rev.parse_raw_modes(raw_line(ctx.root, { "--cached" }, entry) or "")
+    local line, err = raw_line(ctx.root, { "--cached" }, entry)
+    if err then
+        local lead = ("couldn't read %s's staged mode"):format(entry.path)
+        notify(exec.with_stderr(lead, err), vim.log.levels.WARN)
+        return nil
+    end
+    if not line then
+        return nil
+    end
+    local head_mode, index_mode = rev.parse_raw_modes(line)
     local flag = CHMOD[head_mode]
     if not flag or head_mode == index_mode then
         return nil

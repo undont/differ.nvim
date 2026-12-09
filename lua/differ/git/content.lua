@@ -284,6 +284,8 @@ function M.three_models(root, entry, shown, index)
     if shown then
         head, work = shown.old_text, shown.new_text
     else
+        -- absent and failed both read as nil. the diff view's writes check the drawn
+        -- text against these first (drawn_current); the frozen views' reads don't
         head = M.read(HEAD, root, entry.previous_path or entry.path) or ""
         work = M.read(WORKTREE, root, entry.path) or ""
     end

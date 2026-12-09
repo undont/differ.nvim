@@ -122,6 +122,7 @@ local function file_lines(ctx, entry, staging, base, reread, written)
     ---@param selection differ.model.Selection
     ---@return differ.DiffModel|nil reverted, boolean|nil refused
     local function reverted_text(model, selection)
+        -- absent and failed both read as nil, which the check below compares as empty
         local work = read(WORKTREE, ctx.root, entry.path) or ""
         if base() ~= model.old_text or work ~= model.new_text then
             notify("the file changed since the diff was drawn: re-reading", vim.log.levels.WARN)
