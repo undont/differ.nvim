@@ -213,4 +213,40 @@ describe("failed reads", function()
         local msg = _G.notifs[#_G.notifs].msg
         assert.is_truthy(msg:find("couldn't read the index", 1, true))
     end)
+
+    it("refuses a staged-file discard when its status can't be read", function()
+        local root = fresh_repo()
+        git(root, "rm", "-q", "a.lua")
+        local ctx = {
+            root = root,
+            keys = require("differ.ui.help").keys("diff"),
+            refresh = function() end,
+            retarget = function() end,
+        }
+        local entry = entry_for(root, "a.lua")
+        local model = git_src.model({ old = content.HEAD, new = content.INDEX }, root, entry)
+        local staging = require("differ.git.staging.frozen").for_index(ctx, entry, model, false)
+        assert.is_function(staging.revert)
+        _G.notifs = {}
+        moved_away(root, function()
+            assert.is_false(staging.revert(model))
+        end)
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(msg:find("discard skipped: couldn't read a.lua's status", 1, true))
+        assert.are.equal("", git(root, "ls-files", "a.lua"))
+    end)
+
+    it("refuses a discard when the status can't be read", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        local keys = require("differ.ui.help").keys("panel")
+        local entry = entry_for(root, "a.lua")
+        _G.notifs = {}
+        moved_away(root, function()
+            assert.is_false(git_src.discard(keys, root, entry))
+        end)
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(msg:find("discard skipped: couldn't read a.lua's status", 1, true))
+        assert.are.equal("local x = 2\nreturn x\n", helpers.worktree(root, "a.lua"))
+    end)
 end)

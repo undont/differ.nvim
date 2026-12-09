@@ -479,7 +479,12 @@ local function index_file_revert(ctx, entry, staging, preview)
         return
     end
     staging.revert = function(...)
-        local live = gitmod().live_row(ctx.root, entry)
+        local live, err = gitmod().live_row(ctx.root, entry)
+        if err then
+            local lead = ("discard skipped: couldn't read %s's status"):format(entry.path)
+            notify(exec.with_stderr(lead, err), vim.log.levels.ERROR)
+            return false
+        end
         -- u here took the change out of the index: X has nothing staged to
         -- discard, and s puts it back
         if live and (live.x == " " or live.x == "?") then

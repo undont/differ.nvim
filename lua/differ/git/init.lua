@@ -846,11 +846,12 @@ end
 local PATHSPEC_BYTES = 64 * 1024
 
 -- each entry's porcelain line as git reports it now, from one status read; an entry
--- whose path has no changes left has none, and a failed read is nil. the panel's
--- entries are a snapshot, which an op or the confirm before it can leave behind
+-- whose path has no changes left has none, and a failed read is nil with git's stderr.
+-- the panel's entries are a snapshot, which an op or the confirm before it can leave
+-- behind
 ---@param root string
 ---@param entries differ.FileEntry[]
----@return table<differ.FileEntry, differ.git.StatusEntry>|nil
+---@return table<differ.FileEntry, differ.git.StatusEntry>|nil rows, string|nil err
 local function live_rows(root, entries)
     local paths, bytes = {}, 0
     for _, entry in ipairs(entries) do
@@ -865,9 +866,9 @@ local function live_rows(root, entries)
         args[#args + 1] = "--"
         vim.list_extend(args, paths)
     end
-    local out = git(args, root)
+    local out, err = git(args, root)
     if not out then
-        return nil
+        return nil, err or ""
     end
     local by_path = {} ---@type table<string, differ.git.StatusEntry[]>
     for _, s in ipairs(rev.parse_status(out)) do
@@ -888,14 +889,14 @@ local function live_rows(root, entries)
 end
 
 -- the entry's porcelain line as git reports it now, or nil when the path has no changes
--- left (or the read failed)
+-- left. a failed read is nil with git's stderr
 ---@param root string
 ---@param entry differ.FileEntry
----@return differ.git.StatusEntry|nil
+---@return differ.git.StatusEntry|nil row, string|nil err
 local function live_row(root, entry)
-    local rows = live_rows(root, { entry })
+    local rows, err = live_rows(root, { entry })
     if not rows then
-        return nil
+        return nil, err
     end
     return rows[entry]
 end
@@ -941,15 +942,16 @@ local function drops_now(root, entries, drops, preview)
 end
 
 -- the entry's status as git reports it now, read from the side of the file the entry
--- came from, or nil when the path has no changes left
+-- came from, or nil when the path has no changes left. a failed read is nil with git's
+-- stderr
 ---@param root string
 ---@param entry differ.FileEntry
 ---@param preview? boolean  -- the entry is lettered by its index side, as the commit preview lists it
----@return string|nil status
+---@return string|nil status, string|nil err
 local function live_status(root, entry, preview)
-    local s = live_row(root, entry)
+    local s, err = live_row(root, entry)
     if not s then
-        return nil
+        return nil, err
     end
     return row_status(s, preview)
 end
@@ -965,10 +967,14 @@ end
 local function empty_notice(root, entry, model, args)
     local reason = require("differ.model.diff").empty_reason(model)
     local empty_or_not = reason == "empty" and "Empty file" or "No content change"
-    if entry.status == "?" then
-        return live_status(root, entry) == entry.status and empty_or_not or nil
-    end
     local unread = ("Couldn't read %s's change"):format(entry.path)
+    if entry.status == "?" then
+        local status, err = live_status(root, entry)
+        if err then
+            return exec.with_stderr(unread, err)
+        end
+        return status == entry.status and empty_or_not or nil
+    end
     local out, err = raw_line(root, args, entry)
     if err then
         return exec.with_stderr(unread, err)
@@ -986,8 +992,14 @@ local function empty_notice(root, entry, model, args)
             end
         end
         -- status lists a clean-filtered file whose cleaned content matches the index
-        if content_ops.has_clean_attr(root, entry.path) and live_status(root, entry) then
-            return "No change after the clean filter"
+        if content_ops.has_clean_attr(root, entry.path) then
+            local status, status_err = live_status(root, entry)
+            if status_err then
+                return exec.with_stderr(unread, status_err)
+            end
+            if status then
+                return "No change after the clean filter"
+            end
         end
         return nil
     end
@@ -1115,7 +1127,13 @@ end
 ---@param preview? boolean  -- the entry comes from the commit preview's listing
 ---@return boolean ok
 function M.discard(keys, root, entry, preview)
-    if live_status(root, entry, preview) ~= entry.status then
+    local status, err = live_status(root, entry, preview)
+    if err then
+        local lead = ("discard skipped: couldn't read %s's status"):format(entry.path)
+        notify(exec.with_stderr(lead, err), vim.log.levels.ERROR)
+        return false
+    end
+    if status ~= entry.status then
         notify(
             ("discard skipped: %s isn't as the list showed it any more"):format(entry.path),
             vim.log.levels.WARN
