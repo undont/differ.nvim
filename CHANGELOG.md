@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- When git couldn't read the repo (moved away, an unreadable index), differ often took the failure as an empty answer and showed a wrong result with no error; it now reports git's error explicitly, or refuses the action
+- `X`, `s`, `u`, `S` and `U` could act on a guess when the file's status, the index or a mode couldn't be read; they now refuse with git's error and write nothing
+- In a repo with no commits, `X` on a newly staged submodule half-ran and failed; it's now refused
+- Continuing a merge or rebase ran even when the conflicted files couldn't be listed, and the merge tool could report "conflicts resolved" and close; it now reports the error and refuses
+- After a discard or a failed read, the diff view could stay on a deleted file or jump to another one; it now opens on git's error, or stays where it was
+- `ds` said "nothing staged to preview", and history showed a blank message or an empty commit, when the read behind them failed; they now report the error properly
+
+## [0.2.48] — 2026-12-09
+
+### Fixed
+
 - Opening a PR without calling `setup()` crashed; every view now uses the default options when `setup()` was never called
 
 ## [0.2.47] — 2026-12-09
