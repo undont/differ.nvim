@@ -206,8 +206,27 @@ local function settle(p)
     )
 end
 
+-- run `fn` with each git command `fails` picks exiting 128 with `stderr`, so one read
+-- fails while the repo stays readable
+---@param fails fun(args: string[]): boolean  -- the git args after `git`
+---@param stderr string
+---@param fn fun()
+local function failing_git(fails, stderr, fn)
+    local orig = vim.system
+    vim.system = function(cmd, opts, on_exit)
+        if cmd[1] == "git" and fails(vim.list_slice(cmd, 2)) then
+            cmd = { "sh", "-c", 'printf "%s\\n" "$0" >&2; exit 128', stderr }
+        end
+        return orig(cmd, opts, on_exit)
+    end
+    local ok, err = pcall(fn)
+    vim.system = orig
+    assert(ok, err)
+end
+
 return {
     settle = settle,
+    failing_git = failing_git,
     git = git,
     write = write,
     V1 = V1,

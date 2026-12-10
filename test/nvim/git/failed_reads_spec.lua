@@ -6,6 +6,7 @@ local helpers = require("test.nvim.git.helpers")
 local git = helpers.git
 local write = helpers.write
 local fresh_repo = helpers.fresh_repo
+local failing_git = helpers.failing_git
 
 -- a repo whose only commit-to-be is staged: HEAD is unborn
 local function unborn_repo()
@@ -366,6 +367,99 @@ describe("failed reads", function()
         h:close()
         assert.is_true(expanded)
         assert.is_truthy(last.msg:find("couldn't list [%x]+'s files: "))
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+    end)
+
+    -- a `diff --raw` read with exactly these args after `diff --raw`
+    local function raw_read(...)
+        local want = { ... }
+        return function(args)
+            local at = vim.fn.index(args, "--raw")
+            return at >= 0 and vim.deep_equal(vim.list_slice(args, at + 2), want)
+        end
+    end
+
+    it("refuses S when the worktree's mode can't be read", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local p, v = helpers.open_panel()
+        _G.notifs = {}
+        failing_git(raw_read("--", "a.lua"), "fatal: stub", function()
+            v:stage_all()
+        end)
+        local last = _G.notifs[#_G.notifs]
+        p:close()
+        assert.are.equal(helpers.V1, helpers.indexed(root, "a.lua"))
+        assert.are.equal("differ: couldn't read a.lua's mode: fatal: stub", last.msg)
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+    end)
+
+    it("refuses U when the index's mode can't be read", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        git(root, "add", "a.lua")
+        vim.cmd.edit(root .. "/a.lua")
+        local p, v = helpers.open_panel()
+        _G.notifs = {}
+        failing_git(raw_read("--cached", "--", "a.lua"), "fatal: stub", function()
+            helpers.confirming(1, function()
+                v:unstage_all()
+            end)
+        end)
+        local last = _G.notifs[#_G.notifs]
+        p:close()
+        assert.are.equal("local x = 2\nreturn x\n", helpers.indexed(root, "a.lua"))
+        assert.are.equal("differ: couldn't read a.lua's mode: fatal: stub", last.msg)
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+    end)
+
+    it("refuses X on a whole-file row it can't tell from a submodule", function()
+        local root = fresh_repo()
+        write(root .. "/a.bin", "\0one\n")
+        git(root, "add", "a.bin")
+        git(root, "commit", "-q", "-m", "bin")
+        write(root .. "/a.bin", "\0two\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local p, v
+        failing_git(raw_read("HEAD", "--", "a.bin"), "fatal: stub", function()
+            p, v = helpers.open_panel()
+        end)
+        _G.notifs = {}
+        local prompt = helpers.confirming(1, function()
+            v:revert_hunk()
+        end)
+        local last = _G.notifs[#_G.notifs]
+        p:close()
+        assert.are.equal("a.bin", v.model.path)
+        assert.is_nil(prompt)
+        assert.are.equal(
+            "differ: couldn't tell whether a.bin is a submodule: fatal: stub",
+            last.msg
+        )
+        assert.are.equal(vim.log.levels.WARN, last.level)
+        local fd = assert(io.open(root .. "/a.bin", "rb"))
+        assert.are.equal("\0two\n", fd:read("*a"))
+        fd:close()
+    end)
+
+    it("reports a base branch it can't resolve", function()
+        local root = fresh_repo()
+        vim.cmd.edit(root .. "/a.lua")
+        _G.notifs = {}
+        local base
+        failing_git(
+            function(args)
+                return vim.tbl_contains(args, "--verify")
+            end,
+            "fatal: stub",
+            function()
+                base = git_src.resolve_base()
+            end
+        )
+        local last = _G.notifs[#_G.notifs]
+        assert.is_nil(base)
+        assert.are.equal("differ: couldn't resolve a base branch: fatal: stub", last.msg)
         assert.are.equal(vim.log.levels.ERROR, last.level)
     end)
 end)
