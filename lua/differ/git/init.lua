@@ -29,10 +29,6 @@ M.read = content_ops.read
 M.marker_size = content_ops.marker_size
 M.merges_whole = content_ops.merges_whole
 
--- git's canonical empty-tree object: the "old" side for a root commit (no parent),
--- so its files list and read as pure adds (history)
-local EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
 local GITLINK = index_ops.GITLINK
 local ABSENT = "000000" -- the `diff --raw` mode of a side with no file
 
@@ -409,7 +405,11 @@ local function parent_or_empty(root, sha)
     if has_parent then
         return { kind = "rev", rev = sha .. "^", label = sha:sub(1, 7) .. "^" }
     end
-    return { kind = "rev", rev = EMPTY_TREE, label = "(root)" }
+    local empty, empty_err = exec.empty_tree(root)
+    if not empty then
+        return nil, empty_err
+    end
+    return { kind = "rev", rev = empty, label = "(root)" }
 end
 
 -- the commits in a rev-range, newest first, for branch-range history (dp).
