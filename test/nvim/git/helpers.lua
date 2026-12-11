@@ -33,6 +33,14 @@ local function fresh_repo()
     return root
 end
 
+-- a fresh repo with no commits
+local function no_commits_repo()
+    local root = vim.fn.tempname()
+    vim.fn.mkdir(root, "p")
+    git(root, "init", "-q")
+    return root
+end
+
 -- the panel row for `path`; `staged` narrows to a row with nothing unstaged (true) or
 -- with something unstaged (false)
 local function file_line(p, path, staged)
@@ -231,6 +239,7 @@ return {
     write = write,
     V1 = V1,
     fresh_repo = fresh_repo,
+    no_commits_repo = no_commits_repo,
     file_line = file_line,
     view_in_origin = view_in_origin,
     open_panel = open_panel,

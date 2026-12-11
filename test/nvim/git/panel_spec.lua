@@ -843,6 +843,65 @@ describe(":Differ panel staging (slice C)", function()
         p:close()
     end)
 
+    it("unstages all in a repo with no commits", function()
+        local root = helpers.no_commits_repo()
+        write(root .. "/a.lua", "a\n")
+        write(root .. "/b.lua", "b\n")
+        git(root, "add", "a.lua", "b.lua")
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.panel({})
+        local p = Panel.current()
+        assert.is_not_nil(entry_of(p, "a.lua", true))
+
+        p:stage_op("unstage_all")
+        assert.are.equal("", git(root, "ls-files"))
+        assert.is_nil(entry_of(p, "a.lua", true))
+        assert.is_nil(entry_of(p, "b.lua", true))
+        assert.is_not_nil(entry_of(p, "a.lua", false))
+        p:close()
+    end)
+
+    it("counts staged additions in a repo with no commits", function()
+        local root = helpers.no_commits_repo()
+        write(root .. "/a.lua", "a\nb\n")
+        write(root .. "/b.lua", "c\n")
+        git(root, "add", "a.lua", "b.lua")
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.panel({})
+        local p = Panel.current()
+        local a = entry_of(p, "a.lua", true)
+        p:close()
+        assert.are.same({ 2, 0 }, { a.additions, a.deletions })
+        assert.are.same({ 3, 0 }, { p.add_total, p.del_total })
+    end)
+
+    it("refuses X on a staged submodule in a repo with no commits", function()
+        local root = helpers.no_commits_repo()
+        local sub = root .. "/sub"
+        vim.fn.mkdir(sub, "p")
+        git(sub, "init", "-q")
+        git(sub, "commit", "-q", "--allow-empty", "-m", "one")
+        git(root, "add", "sub")
+        write(root .. "/a.lua", "a\n")
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.panel({})
+        local p = Panel.current()
+        vim.api.nvim_win_set_cursor(p.winid, { file_line(p, "sub"), 0 })
+        _G.notifs = {}
+        local prompt = confirming(1, function()
+            p:discard()
+        end)
+        local said = (_G.notifs[#_G.notifs] or {}).msg
+        p:close()
+        assert.is_nil(prompt)
+        assert.are.equal(
+            "differ: discard skipped: X can't move the checkout inside the submodule sub",
+            said
+        )
+        assert.are.equal("sub\n", git(root, "ls-files"))
+        assert.is_truthy(vim.uv.fs_stat(sub .. "/.git"))
+    end)
+
     -- run `fn` with vim.fn.confirm answering `choice`, returning every prompt shown
     local function prompts_of(choice, fn)
         local orig, shown = vim.fn.confirm, {}
@@ -2010,6 +2069,41 @@ describe(":Differ panel (zero-hunk entries)", function()
         assert.are.equal("Empty file", v.model.notice)
         p:close()
     end)
+
+    for _, kind in ipairs({ "a repo with commits", "a repo with no commits" }) do
+        local function repo()
+            if kind == "a repo with commits" then
+                return fresh_repo()
+            end
+            return helpers.no_commits_repo()
+        end
+
+        it("opens a staged empty file on a notice in " .. kind, function()
+            local root = repo()
+            write(root .. "/empty.txt", "")
+            git(root, "add", "empty.txt")
+            vim.cmd.edit(root .. "/empty.txt")
+
+            local p, v = open_only_entry(root)
+            p:close()
+            assert.are.equal("empty.txt", v.model.path)
+            assert.are.equal("Empty file", v.model.notice)
+        end)
+
+        it("shows a staged add whose worktree copy is emptied in " .. kind, function()
+            local root = repo()
+            write(root .. "/b.txt", "x\n")
+            git(root, "add", "b.txt")
+            write(root .. "/b.txt", "")
+            vim.cmd.edit(root .. "/b.txt")
+
+            local p, v = open_only_entry(root)
+            p:close()
+            assert.are.equal("b.txt", v.model.path)
+            assert.are.equal(1, #v.model.hunks)
+            assert.is_nil(v.model.notice)
+        end)
+    end
 
     it("opens a final-newline-only change on its last line", function()
         local root = fresh_repo()

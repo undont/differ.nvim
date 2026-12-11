@@ -29,11 +29,8 @@ M.read = content_ops.read
 M.marker_size = content_ops.marker_size
 M.merges_whole = content_ops.merges_whole
 
--- git's canonical empty-tree object: the "old" side for a root commit (no parent),
--- so its files list and read as pure adds (history)
-local EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
 local GITLINK = index_ops.GITLINK
+local ABSENT = "000000" -- the `diff --raw` mode of a side with no file
 
 -- how long a network git call may block the editor; `wait()` has no budget of its own
 M.fetch_timeout_ms = 20000
@@ -408,7 +405,11 @@ local function parent_or_empty(root, sha)
     if has_parent then
         return { kind = "rev", rev = sha .. "^", label = sha:sub(1, 7) .. "^" }
     end
-    return { kind = "rev", rev = EMPTY_TREE, label = "(root)" }
+    local empty, empty_err = exec.empty_tree(root)
+    if not empty then
+        return nil, empty_err
+    end
+    return { kind = "rev", rev = empty, label = "(root)" }
 end
 
 -- the commits in a rev-range, newest first, for branch-range history (dp).
@@ -624,9 +625,14 @@ local function head_numstat(root, renames)
     if not renames then
         pairing = "--no-renames"
     end
-    local args = { "diff-index", "--numstat", "-z", pairing, "HEAD" }
-    local why = "counts decorate rows another read listed; HEAD is unborn before the first commit"
-    return rev.parse_numstat(exec.git_or_empty(args, root, why))
+    local base = exec.base(root)
+    if not base then
+        return {}
+    end
+    local args = { "diff-index", "--numstat", "-z", pairing, base }
+    return rev.parse_numstat(
+        exec.git_or_empty(args, root, "counts decorate rows another read listed")
+    )
 end
 
 -- whether `git diff` pairs renames in `root`: diff.renames, on unless set false.
@@ -1000,9 +1006,10 @@ end
 ---@param root string
 ---@param entry differ.FileEntry
 ---@param model differ.DiffModel
----@param args string[]  -- names the entry's pair for `diff --raw`
+---@param args string[]|nil  -- names the entry's pair for `diff --raw`; nil when that read failed
+---@param args_err? string
 ---@return string|nil
-local function empty_notice(root, entry, model, args)
+local function empty_notice(root, entry, model, args, args_err)
     local reason = require("differ.model.diff").empty_reason(model)
     local empty_or_not = reason == "empty" and "Empty file" or "No content change"
     local unread = ("Couldn't read %s's change"):format(entry.path)
@@ -1012,6 +1019,9 @@ local function empty_notice(root, entry, model, args)
             return exec.with_stderr(unread, err)
         end
         return status == entry.status and empty_or_not or nil
+    end
+    if not args then
+        return exec.with_stderr(unread, args_err)
     end
     local out, err = raw_line(root, args, entry)
     if err then
@@ -1055,7 +1065,8 @@ local function empty_notice(root, entry, model, args)
         end
         return "Submodule commit changed"
     end
-    if old_mode and new_mode and old_mode ~= new_mode then
+    local both = old_mode ~= nil and new_mode ~= nil and old_mode ~= ABSENT and new_mode ~= ABSENT
+    if both and old_mode ~= new_mode then
         return ("Mode changed %s → %s"):format(old_mode, new_mode)
     end
     return empty_or_not
@@ -1088,7 +1099,11 @@ end
 ---@return table<string, true>|nil
 local function gitlink_paths(root)
     -- nil makes X refuse: it can't tell what's a submodule
-    local out = git({ "diff", "--raw", "-z", "HEAD" }, root)
+    local base = exec.base(root)
+    if not base then
+        return nil
+    end
+    local out = git({ "diff", "--raw", "-z", base }, root)
     if not out then
         return nil
     end
@@ -1112,7 +1127,7 @@ end
 ---@return boolean, string|nil err
 local function is_gitlink(root, entry, gitlinks)
     if not gitlinks then
-        local line, err = raw_line(root, { "HEAD" }, entry)
+        local line, err = content_ops.head_raw_line(root, entry)
         if err then
             return false, err
         end
@@ -1584,7 +1599,14 @@ function M.panel(opts)
         end
         -- the entry's own pair as `diff` args
         raw_args_for = function(entry)
-            return (preview or entry.x == "D") and { "--cached" } or { "HEAD" }
+            if preview or entry.x == "D" then
+                return { "--cached" }
+            end
+            local base, err = exec.base(root)
+            if not base then
+                return nil, err
+            end
+            return { base }
         end
         actions = {
             stage = function(entry)

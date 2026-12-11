@@ -161,7 +161,7 @@ end
 ---@param root string
 ---@return boolean ok
 function M.unstage_all(root)
-    return git_ok({ "reset", "-q", "HEAD" }, root, "unstage all")
+    return git_ok({ "reset", "-q" }, root, "unstage all")
 end
 
 -- the stage-0 blob id at `at` and the mode `path` holds, from one listing; either is

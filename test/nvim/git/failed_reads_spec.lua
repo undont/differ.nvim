@@ -8,8 +8,8 @@ local write = helpers.write
 local fresh_repo = helpers.fresh_repo
 local failing_git = helpers.failing_git
 
--- a repo whose only commit-to-be is staged: HEAD is unborn
-local function unborn_repo()
+-- a repo with no commits, its first file staged
+local function no_commits_repo()
     local root = vim.fn.tempname()
     vim.fn.mkdir(root, "p")
     git(root, "init", "-q")
@@ -74,7 +74,7 @@ end)
 
 describe("failed reads", function()
     it("lists a repo with no commits without an error", function()
-        local root = unborn_repo()
+        local root = no_commits_repo()
         write(root .. "/b.txt", "new\n")
         _G.notifs = {}
         local sections, err = git_src.status_sections(root)
@@ -91,7 +91,7 @@ describe("failed reads", function()
     end)
 
     it("discards an untracked file in a repo with no commits", function()
-        local root = unborn_repo()
+        local root = no_commits_repo()
         write(root .. "/b.txt", "new\n")
         local keys = require("differ.ui.help").keys("panel")
         assert.is_true(git_src.discard(keys, root, entry_for(root, "b.txt")))
@@ -99,14 +99,20 @@ describe("failed reads", function()
     end)
 
     it("refuses a discard when it can't tell whether the path is a submodule", function()
-        local root = unborn_repo()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "edited\n")
+        local entry = entry_for(root, "a.lua")
         _G.notifs = {}
         local keys = require("differ.ui.help").keys("panel")
-        assert.is_false(git_src.discard(keys, root, entry_for(root, "a.txt")))
+        local raw = function(args)
+            return vim.tbl_contains(args, "--raw")
+        end
+        failing_git(raw, "fatal: stub", function()
+            assert.is_false(git_src.discard(keys, root, entry))
+        end)
         local msg = _G.notifs[#_G.notifs].msg
-        assert.is_truthy(msg:find("couldn't tell whether a.txt is a submodule", 1, true))
-        assert.is_truthy(vim.uv.fs_stat(root .. "/a.txt"))
-        assert.are.equal("one\ntwo\n", helpers.indexed(root, "a.txt"))
+        assert.is_truthy(msg:find("couldn't tell whether a.lua is a submodule", 1, true))
+        assert.are.equal("edited\n", helpers.worktree(root, "a.lua"))
     end)
 
     it("reports a conflict's stages it can't read", function()
@@ -155,7 +161,7 @@ describe("failed reads", function()
     end)
 
     it("reads no branch in a repo with no commits, quietly", function()
-        local root = unborn_repo()
+        local root = no_commits_repo()
         _G.notifs = {}
         assert.is_nil(git_src.head_branch(root))
         assert.are.same({}, _G.notifs)
@@ -205,14 +211,20 @@ describe("failed reads", function()
         vim.api.nvim_win_set_cursor(p.winid, { helpers.file_line(p, "untracked.txt"), 0 })
         p:select(true)
         assert.are.equal("untracked.txt", helpers.view_in_origin(p).model.path)
-        helpers.confirming(1, function()
-            p:discard()
+        local sub_raw = function(args)
+            return vim.tbl_contains(args, "--raw") and args[#args] == "sub"
+        end
+        failing_git(sub_raw, "fatal: stub", function()
+            helpers.confirming(1, function()
+                p:discard()
+            end)
+            helpers.settle(p)
         end)
         assert.is_nil(vim.uv.fs_stat(root .. "/untracked.txt"))
         local v = helpers.view_in_origin(p)
         p:close()
         assert.are.equal("sub", v.model.path)
-        assert.is_truthy(v.model.notice:find("Couldn't read sub's change: ", 1, true))
+        assert.are.equal("Couldn't read sub's change: fatal: stub", v.model.notice)
     end)
 
     it("refuses whole-file staging when the index can't be read", function()
