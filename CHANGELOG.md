@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- In a repo with no commits, `U` failed with git's `HEAD` error; it now unstages everything
+- In a repo with no commits, rows showed no `+N -M` counts and the help-line total was 0; they now count the staged additions
+- In a repo with no commits, `X` refused a staged file with git's `HEAD` error; it now discards it, and refuses only a submodule, as it does in a repo with commits
+- A staged empty file opened on a "Mode changed" notice, or on git's `HEAD` error in a repo with no commits; it now opens on "Empty file"
+- In a sha256 repo, history listed no files for the root commit and reported an error; it now lists them
+
+## [0.2.49] — 2026-12-11
+
+### Fixed
+
 - When git couldn't read the repo (moved away, an unreadable index), differ often took the failure as an empty answer and showed a wrong result with no error; it now reports git's error explicitly, or refuses the action
 - `X`, `s`, `u`, `S` and `U` could act on a guess when the file's status, the index or a mode couldn't be read; they now refuse with git's error and write nothing
 - In a repo with no commits, `X` on a newly staged submodule half-ran and failed; it's now refused
