@@ -1581,6 +1581,10 @@ end
 ---@param files string[]
 local function lay_out(root, relpath, model, layout, files)
     local git = require("differ.git")
+    local conflicted, conflicts_err = git.conflicted(root)
+    if not conflicted then
+        return git.report_conflicts_err(conflicts_err)
+    end
     if session then -- re-open over a live session
         M.close()
     end
@@ -1700,7 +1704,7 @@ local function lay_out(root, relpath, model, layout, files)
         layout = layout,
         files = files,
         file_index = assert(file_index, "merge: " .. relpath .. " is not in the file list"),
-        left = #git.conflicted(root),
+        left = #conflicted,
         resolved = false,
         written = false,
         head = git.head_sha(root),
@@ -1944,7 +1948,10 @@ function M.after_operation(root)
     if not operation then
         return M.close()
     end
-    local conflicted = git.conflicted(root)
+    local conflicted, err = git.conflicted(root)
+    if not conflicted then
+        return git.report_conflicts_err(err)
+    end
     if #conflicted == 0 then
         if moved then
             M.close()
@@ -1975,7 +1982,10 @@ function M.open(opts)
         return
     end
 
-    local conflicted = git.conflicted(root)
+    local conflicted, err = git.conflicted(root)
+    if not conflicted then
+        return git.report_conflicts_err(err)
+    end
     if #conflicted == 0 then
         return notify("no conflicted files to resolve")
     end

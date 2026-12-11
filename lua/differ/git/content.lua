@@ -169,11 +169,12 @@ function M.read(ref, root, relpath)
 end
 
 -- the entry's `diff --raw` line under `args`'s pair, or nil when the pair no longer
--- lists it at all. git pairs a rename only with both paths in the pathspec
+-- lists it at all. a failed read is nil with git's stderr. git pairs a rename only with
+-- both paths in the pathspec
 ---@param root string
 ---@param args string[]
 ---@param entry differ.FileEntry
----@return string|nil
+---@return string|nil line, string|nil err
 function M.raw_line(root, args, entry)
     local full = { "diff", "--raw" }
     vim.list_extend(full, args)
@@ -181,8 +182,11 @@ function M.raw_line(root, args, entry)
     if entry.previous_path then
         full[#full + 1] = entry.previous_path
     end
-    local out = git(full, root)
-    if not out or chomp(out) == "" then
+    local out, err = git(full, root)
+    if not out then
+        return nil, err or ""
+    end
+    if chomp(out) == "" then
         return nil
     end
     return out
@@ -231,6 +235,7 @@ function M.blob(root, name)
         end
         return { sha = object.sha, text = object.text }
     end
+    -- absent and failed both read as nil, which every caller takes as unreadable
     local out = git_raw({ "cat-file", "--batch" }, root, name .. "\n")
     if not out then
         return nil
@@ -280,6 +285,8 @@ function M.three_models(root, entry, shown, index)
     if shown then
         head, work = shown.old_text, shown.new_text
     else
+        -- absent and failed both read as nil. the diff view's writes check the drawn
+        -- text against these first (drawn_current); the frozen views' reads don't
         head = M.read(HEAD, root, entry.previous_path or entry.path) or ""
         work = M.read(WORKTREE, root, entry.path) or ""
     end

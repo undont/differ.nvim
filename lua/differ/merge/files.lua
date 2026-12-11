@@ -28,7 +28,11 @@ function M.mark_resolved(s)
     if not s.operation then
         git.unstage(s.root, s.path)
     end
-    s.left = #git.conflicted(s.root)
+    local conflicted, err = git.conflicted(s.root)
+    if not conflicted then
+        return git.report_conflicts_err(err)
+    end
+    s.left = #conflicted
 end
 
 -- the next/prev file in the session's list that is still conflicted and builds, wrapping
@@ -68,7 +72,10 @@ function M.step(direction)
     if not s or not merge.settle() then
         return
     end
-    local conflicted = require("differ.git").conflicted(s.root)
+    local conflicted, err = require("differ.git").conflicted(s.root)
+    if not conflicted then
+        return require("differ.git").report_conflicts_err(err)
+    end
     local relpath, model, wrapped, skipped = find_file(s, conflicted, direction)
     if skipped and not relpath then
         return
@@ -132,7 +139,11 @@ function M.on_git_change(this)
     if merge.current() ~= this or require("differ.merge.continue").running() then
         return
     end
-    local conflicted = require("differ.git").conflicted(this.root)
+    local conflicted, err = require("differ.git").conflicted(this.root)
+    -- unread, the tool stays open on what it showed
+    if not conflicted then
+        return require("differ.git").report_conflicts_err(err)
+    end
     this.left = #conflicted
     local msg, level = stale_reason(this, conflicted)
     if not msg then

@@ -187,7 +187,8 @@ end
 ---@param args string[]
 ---@param cwd string
 ---@param opts? { timeout?: integer, env?: table<string, string> }
----@return string|nil stdout, string|nil stderr
+---@return string|nil stdout, string|nil err
+---@nodiscard
 function M.git(args, cwd, opts)
     local cmd = vim.list_extend({}, M.GIT)
     vim.list_extend(cmd, args)
@@ -220,13 +221,14 @@ end
 ---@param args string[]
 ---@param cwd string
 ---@param stdin? string
----@return string|nil stdout, string|nil stderr
+---@return string|nil stdout, string|nil err
+---@nodiscard
 function M.git_raw(args, cwd, stdin)
     local cmd = vim.list_extend({}, M.GIT)
     vim.list_extend(cmd, args)
     local res, err = run(cmd, { cwd = cwd, stdin = stdin })
     if not res then
-        return nil, err
+        return nil, err or "git exited without a result"
     end
     if res.code ~= 0 then
         return nil, res.stderr
@@ -247,6 +249,39 @@ function M.git_ok(args, cwd, what)
         return false
     end
     return true
+end
+
+-- run git where its exit code is the answer: 0 is true, 1 is false, and any other exit
+-- (or none) is a failure
+---@param args string[]
+---@param cwd string
+---@return boolean|nil ok, string|nil err
+function M.git_succeeds(args, cwd)
+    local cmd = vim.list_extend({}, M.GIT)
+    vim.list_extend(cmd, args)
+    local res, err = run(cmd, { cwd = cwd, text = true })
+    if not res then
+        return nil, err or "git exited without a result"
+    end
+    if res.code > 1 then
+        return nil, res.stderr
+    end
+    return res.code == 0
+end
+
+-- run git and take a failure as empty output. `why` names why empty is the right answer
+-- at the call site
+---@param args string[]
+---@param cwd string
+---@param why string
+---@return string
+function M.git_or_empty(args, cwd, why)
+    assert(type(why) == "string" and why ~= "", "git_or_empty needs a why")
+    local out = M.git(args, cwd)
+    if not out then
+        return ""
+    end
+    return out
 end
 
 -- `lead`, followed by what git said when it said anything

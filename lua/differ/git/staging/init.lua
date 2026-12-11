@@ -3,6 +3,7 @@
 -- hold and writes it whole. the session passes in its root and its callbacks
 
 local rev = require("differ.git.rev")
+local exec = require("differ.git.exec")
 local help = require("differ.ui.help")
 local index_ops = require("differ.git.index")
 local set_staged = index_ops.set_staged
@@ -97,9 +98,16 @@ local function for_head_work(ctx, entry, diff)
     -- X puts a mode change or a binary file back as HEAD has it. a move stays with the
     -- panel row's keys, and a submodule has no X
     if entry.status == "M" then
-        local head_mode, work_mode =
-            rev.parse_raw_modes(raw_line(ctx.root, { "HEAD" }, entry) or "")
+        local line, err = raw_line(ctx.root, { "HEAD" }, entry)
+        local head_mode, work_mode = nil, nil
+        if line then
+            head_mode, work_mode = rev.parse_raw_modes(line)
+        end
         local why = index_ops.discard_refusal(ctx.keys, entry, head_mode, work_mode)
+        if err then
+            local lead = ("couldn't tell whether %s is a submodule"):format(entry.path)
+            why = exec.with_stderr(lead, err)
+        end
         if why then
             staging.no_revert = why
         else

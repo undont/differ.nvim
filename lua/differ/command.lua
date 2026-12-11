@@ -336,7 +336,7 @@ local SUB = {
 }
 
 -- the conflicted files in the repo the command acts on, with its root
----@return string|nil root, string[] paths
+---@return string|nil root, string[]|nil paths, string|nil err
 local function conflicts()
     local git = require("differ.git")
     local root = git.target_root()
@@ -370,7 +370,11 @@ function M.dispatch(fargs)
     -- mid-conflict the uncommitted sources go to the merge tool, which picks its own
     -- target (current/sole/picker); everything else opens with a hint. above the `base`
     -- branch so `base` is hinted too, matching the `<base>...` it expands to
-    local root, conflicted = conflicts()
+    local root, conflicted, conflicts_err = conflicts()
+    -- unread, it can't tell whether the merge tool should take over
+    if not conflicted then
+        return require("differ.git").report_conflicts_err(conflicts_err)
+    end
     local reroute = root ~= nil and #conflicted > 0 and current_state(fargs)
     if root then
         require("differ.git").notify_conflicts(root, conflicted, reroute)

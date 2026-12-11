@@ -49,7 +49,7 @@ LUACHECK_DIR     := .tools/luacheck-$(LUACHECK_VERSION)
 LUACHECK_BIN     := $(LUACHECK_DIR)/bin/luacheck
 
 .PHONY: help \
-	lua-test lua-test-unit lua-test-nvim lua-fuzz lua-lint lua-luacheck lua-typecheck lua-fmt lua-fmt-check \
+	lua-test lua-test-unit lua-test-nvim lua-fuzz lua-lint lua-luacheck lua-git-fallback-lint lua-typecheck lua-fmt lua-fmt-check \
 	sidecar-hash sidecar-dist go-build demo-build go-test go-vet go-lint go-fmt go-fmt-check gql-validate \
 	test lint fmt fmt-check check clean \
 	vimdoc \
@@ -79,7 +79,37 @@ lua-fuzz: ## Fuzz visual s/u/X over random triples (SEED=, COUNT=, CMP=<rev> to 
 	@$(INFO) "Fuzzing staging$(if $(CMP), against $(CMP))"
 	@nvim --clean -l test/fuzz/run.lua $(if $(CMP),--cmp=$(CMP)) $(if $(DETAIL),--detail) $(SEED) $(COUNT)
 
-lua-lint: lua-luacheck lua-fmt-check ## Luacheck + stylua --check on Lua sources
+lua-lint: lua-luacheck lua-git-fallback-lint lua-fmt-check ## Luacheck + git fallback grep + stylua --check on Lua sources
+
+# a git(...) or git_raw(...) call, one-line or multi-line, whose closing paren is
+# followed by `or ""`. parens inside string literals are counted too
+lua-git-fallback-lint: ## Refuse a git call whose failure reads as empty output
+	@$(INFO) "Checking for silent git fallbacks"
+	@out=$$(awk ' \
+		function after_close(s,    i, c) { \
+			for (i = 1; i <= length(s); i++) { \
+				c = substr(s, i, 1); \
+				if (c == "(") depth++; \
+				else if (c == ")" && --depth == 0) return substr(s, i + 1); \
+			} \
+			return ""; \
+		} \
+		FNR == 1 { depth = 0 } \
+		{ \
+			if (depth > 0) tail = after_close($$0); \
+			else if (match($$0, /(^|[^A-Za-z0-9_])git(_raw)?\(/)) { \
+				start = FILENAME ":" FNR ": " $$0; \
+				tail = after_close(substr($$0, RSTART + RLENGTH - 1)); \
+			} else next; \
+			if (depth == 0 && tail ~ /^[ \t]*or[ \t]+""/) print start; \
+		} \
+	' $$(find lua -name '*.lua' | sort)); \
+	if [ -n "$$out" ]; then \
+		printf '%s\n' "$$out"; \
+		printf "$(RED)a failed git call reads as clean: use git_or_empty(..., why) or handle the error$(NC)\n"; \
+		exit 1; \
+	fi
+	@$(OK) "No silent git fallbacks"
 
 lua-luacheck: $(LUACHECK_BIN) ## Luacheck over lua/
 	@$(INFO) "Linting Lua (luacheck $(LUACHECK_VERSION))"

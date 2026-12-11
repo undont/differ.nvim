@@ -3,7 +3,8 @@
 -- checked out from the index, which restores a symlink as a link; a submodule checks out
 -- the side's commit inside it
 
-local notify = require("differ.git.exec").notify
+local exec = require("differ.git.exec")
+local notify = exec.notify
 local GITLINK = require("differ.git.index").GITLINK
 
 local STAGES = { base = 1, ours = 2, theirs = 3 }
@@ -58,7 +59,12 @@ end
 ---@param side "ours"|"base"|"theirs"
 function M.take(s, side)
     local git = require("differ.git")
-    local entry = git.stages(s.root, s.path)[STAGES[side]]
+    local stages, err = git.stages(s.root, s.path)
+    if not stages then
+        local lead = ("take %s failed: couldn't read %s's conflict stages"):format(side, s.path)
+        return notify(exec.with_stderr(lead, err), vim.log.levels.ERROR)
+    end
+    local entry = stages[STAGES[side]]
     local submodule = entry ~= nil and entry.mode == GITLINK
     local checked_out = submodule and git.checked_out(s.root, s.path)
     -- with no operation the resolution is unstaged, and only a checkout would keep it

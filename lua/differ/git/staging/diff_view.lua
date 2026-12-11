@@ -16,16 +16,20 @@ local put_index, index_unreadable = write.put_index, write.index_unreadable
 local revert_worktree = write.revert_worktree
 local selected = require("differ.git.staging.selection")
 local whole_file = require("differ.git.staging.whole_file")
-local mode_hidden, live_modes = whole_file.mode_hidden, whole_file.live_modes
+local mode_hidden, live_mode_hidden = whole_file.mode_hidden, whole_file.live_mode_hidden
 
 -- the mode of the side S (the worktree) or U (HEAD) takes, or nil when the index is
--- already there. a `diff --raw` line reads `:<src mode> <dst mode> ...`
+-- already there. a failed read is nil with git's stderr. a `diff --raw` line reads
+-- `:<src mode> <dst mode> ...`
 ---@param ctx differ.git.StagingCtx
 ---@param entry differ.FileEntry
 ---@param staged boolean
----@return string|nil
+---@return string|nil mode, string|nil err
 local function side_mode(ctx, entry, staged)
-    local line = raw_line(ctx.root, staged and {} or { "--cached" }, entry)
+    local line, err = raw_line(ctx.root, staged and {} or { "--cached" }, entry)
+    if err then
+        return nil, err
+    end
     if not line then
         return nil
     end
@@ -45,7 +49,7 @@ end
 ---@param shown? differ.DiffModel -- the row's HEAD<->worktree model, read in this action
 ---@return boolean
 local function hides_staged(ctx, entry, shown)
-    if mode_hidden(live_modes(ctx, entry)) then
+    if live_mode_hidden(ctx, entry) then
         return true
     end
     local head_work, head_index, index_work = three_models(ctx.root, entry, shown)
@@ -500,7 +504,7 @@ local function apply_lines(source, model, selection, reverse)
         return false
     end
     -- an emptied add leaves the index, and its mode with it
-    if text == "" and entry.x == "A" and mode_hidden(live_modes(ctx, entry)) then
+    if text == "" and entry.x == "A" and live_mode_hidden(ctx, entry) then
         notify(select_refusal(ctx.keys, "unheld", "unstage"), vim.log.levels.WARN)
         return false, true
     end
@@ -706,7 +710,12 @@ local function set_all(source, model, staged)
         return false, true
     end
     local text = staged and head_work.new_text or head_work.old_text
-    local mode = side_mode(ctx, entry, staged)
+    local mode, err = side_mode(ctx, entry, staged)
+    if err then
+        local lead = ("couldn't read %s's mode"):format(entry.path)
+        notify(exec.with_stderr(lead, err), vim.log.levels.ERROR)
+        return false, true
+    end
     if text == head_index.new_text and not mode then
         return false
     end
@@ -732,7 +741,7 @@ local function unheld(source, model, idx)
     end
     -- an add is one hunk against an empty HEAD: u takes the entry out of the index,
     -- with a mode the file may not have
-    if entry.x == "A" and mode_hidden(live_modes(ctx, entry)) then
+    if entry.x == "A" and live_mode_hidden(ctx, entry) then
         return true
     end
     local head_work, head_index, index_work = op_models(source)

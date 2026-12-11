@@ -241,6 +241,29 @@ describe("git.checkout", function()
         assert.is_truthy(err:find("unsafe branch name", 1, true))
     end)
 
+    it("creates no branch for a fork PR when it can't tell whether one exists", function()
+        local root, seed = repo_with_origin()
+        publish(seed, "feat/forked", "fork\n", "refs/pull/26/head")
+
+        local ok, err
+        helpers.failing_git(
+            function(args)
+                return vim.tbl_contains(args, "refs/heads/feat/forked")
+            end,
+            "fatal: stub",
+            function()
+                ok, err = git_src.checkout(root, "feat/forked", 26)
+            end
+        )
+        assert.is_false(ok)
+        assert.are.equal("fatal: stub\n", err)
+        assert.are.equal("main", (head(root)))
+        local branch = vim.system({ "git", "rev-parse", "--verify", "refs/heads/feat/forked" }, {
+            cwd = root,
+        }):wait()
+        assert.are_not.equal(0, branch.code)
+    end)
+
     it("reports the branch fetch's error when no PR number is passed", function()
         local root, seed = repo_with_origin()
         publish(seed, "feat/forked", "fork\n", "refs/pull/26/head")

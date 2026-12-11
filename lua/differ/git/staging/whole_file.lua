@@ -80,13 +80,20 @@ local function mode_hidden(modes)
     return modes.index ~= modes.head and modes.index ~= modes.worktree
 end
 
--- the row's modes as git holds them now, nil when either pair has no change left
+-- the row's modes as git holds them now, nil when either pair has no change left. a
+-- failed read is nil with git's stderr
 ---@param ctx differ.git.StagingCtx
 ---@param entry differ.FileEntry
----@return differ.git.Modes|nil
+---@return differ.git.Modes|nil modes, string|nil err
 local function live_modes(ctx, entry)
-    local head_index = raw_line(ctx.root, { "--cached" }, entry)
-    local index_work = raw_line(ctx.root, {}, entry)
+    local head_index, cached_err = raw_line(ctx.root, { "--cached" }, entry)
+    if cached_err then
+        return nil, cached_err
+    end
+    local index_work, err = raw_line(ctx.root, {}, entry)
+    if err then
+        return nil, err
+    end
     if not (head_index and index_work) then
         return nil
     end
@@ -95,16 +102,33 @@ local function live_modes(ctx, entry)
     return { head = head, index = index, worktree = worktree }
 end
 
+-- mode_hidden on the modes git holds now. a failed read counts as hidden, so whatever
+-- drops staged content still confirms or refuses
+---@param ctx differ.git.StagingCtx
+---@param entry differ.FileEntry
+---@return boolean
+local function live_mode_hidden(ctx, entry)
+    local modes, err = live_modes(ctx, entry)
+    if err then
+        return true
+    end
+    return mode_hidden(modes)
+end
+
 -- whether the row's index entry holds a mode or blob that neither HEAD nor the file
 -- on disk has, so taking it out of the index loses it
 ---@param ctx differ.git.StagingCtx
 ---@param entry differ.FileEntry
 ---@return boolean
 local function unheld_entry(ctx, entry)
-    if mode_hidden(live_modes(ctx, entry)) then
+    if live_mode_hidden(ctx, entry) then
         return true
     end
-    local listed = git({ "ls-files", "-s", "--", index_path(entry) }, ctx.root) or ""
+    -- unread, the entry counts as unheld: the confirm still comes
+    local listed = git({ "ls-files", "-s", "--", index_path(entry) }, ctx.root)
+    if not listed then
+        return true
+    end
     local sha = listed:match("^%d+ (%x+)")
     if not sha then
         return false
@@ -228,7 +252,7 @@ return {
     whole_file_revert = whole_file_revert,
     row_state = row_state,
     mode_hidden = mode_hidden,
-    live_modes = live_modes,
+    live_mode_hidden = live_mode_hidden,
     unheld_entry = unheld_entry,
     stage_drops = stage_drops,
     stage_prompt = stage_prompt,

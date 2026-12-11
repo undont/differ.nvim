@@ -115,6 +115,9 @@ jobs:
       - name: Luacheck
         run: make lua-luacheck
 
+      - name: Git fallback lint
+        run: make lua-git-fallback-lint
+
   lua-typecheck:
     runs-on: ubuntu-latest
     steps:

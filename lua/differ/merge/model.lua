@@ -4,6 +4,7 @@
 -- under any merge.conflictStyle; the marker parse only locates the conflicts
 
 local conflict = require("differ.git.conflict")
+local exec = require("differ.git.exec")
 local find_run = require("differ.util.lines").find_run
 local find_runs = require("differ.util.lines").find_runs
 local is_binary = require("differ.util.text").is_binary
@@ -389,6 +390,28 @@ local function whole_sides(root, relpath, stages, texts)
     return sides
 end
 
+-- each side's stage content. a side the conflict lacks reads as "", and so does a
+-- submodule's commit, which this repo doesn't hold
+---@param root string
+---@param relpath string
+---@param stages table<integer, { mode: string, oid: string }>
+---@return table<"ours"|"base"|"theirs", string>|nil texts, string|nil err
+local function stage_texts(root, relpath, stages)
+    local texts = { ours = "", base = "", theirs = "" }
+    for stage, side in pairs(STAGE_SIDES) do
+        local entry = stages[stage]
+        if entry and entry.mode ~= GITLINK then
+            local text, err = require("differ.git").read_stage(root, relpath, stage)
+            if not text then
+                local lead = ("couldn't read %s's %s stage"):format(relpath, side)
+                return nil, exec.with_stderr(lead, err)
+            end
+            texts[side] = text
+        end
+    end
+    return texts
+end
+
 -- what a whole-file model resolves as: a submodule commit on any side, else a symlink on
 -- any side or in the worktree, else a binary stage, else text git doesn't merge
 ---@param sides table<"ours"|"base"|"theirs", differ.merge.Side>
@@ -453,14 +476,18 @@ end
 ---@return differ.MergeModel|nil, string|nil err
 function M.build(root, relpath, head)
     local git = require("differ.git")
-    local stages = git.stages(root, relpath)
+    local stages, err = git.stages(root, relpath)
+    if not stages then
+        return nil, exec.with_stderr(("couldn't read %s's conflict stages"):format(relpath), err)
+    end
     if next(stages) == nil then
         return nil, relpath .. " has no conflict stages"
     end
-    local ours_text = git.read_stage(root, relpath, 2)
-    local base_text = git.read_stage(root, relpath, 1)
-    local theirs_text = git.read_stage(root, relpath, 3)
-    local texts = { ours = ours_text, base = base_text, theirs = theirs_text }
+    local texts, read_err = stage_texts(root, relpath, stages)
+    if not texts then
+        return nil, read_err
+    end
+    local ours_text, base_text, theirs_text = texts.ours, texts.base, texts.theirs
     local no_ancestor = stages[1] == nil
     local missing = missing_side(stages)
     local sides = whole_sides(root, relpath, stages, texts)

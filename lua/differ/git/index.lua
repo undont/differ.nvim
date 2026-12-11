@@ -100,7 +100,12 @@ end
 ---@param oid string
 ---@return boolean
 local function staged_commit(root, path, oid)
-    local listed = git({ "ls-files", "-s", "-z", "--", path }, root) or ""
+    local listed, err = git({ "ls-files", "-s", "-z", "--", path }, root)
+    if not listed then
+        local lead = ("couldn't check %s is resolved to %s"):format(path, oid:sub(1, 7))
+        notify(exec.with_stderr(lead, err), vim.log.levels.ERROR)
+        return false
+    end
     local entries = {}
     for mode, sha, stage in listed:gmatch("(%d+) (%x+) (%d)\t[^%z]*%z") do
         entries[#entries + 1] = { mode = mode, sha = sha, stage = stage }
@@ -171,6 +176,7 @@ function M.index_entry(root, at, path)
     if path ~= at then
         args[#args + 1] = path
     end
+    -- absent and failed both read as nil, and every caller refuses its write on nil
     local out = git(args, root)
     if not out then
         return nil

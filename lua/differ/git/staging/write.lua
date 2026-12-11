@@ -90,6 +90,7 @@ end
 ---@param stage_index fun(): boolean
 ---@return boolean
 local function revert_worktree(ctx, entry, p, stage_index)
+    -- a failed --check is the patch no longer applying; nothing is written
     if not gitmod().revert_patch(ctx.root, p, true) then
         notify(FILE_CHANGED, vim.log.levels.WARN)
         return false
@@ -122,6 +123,7 @@ local function file_lines(ctx, entry, staging, base, reread, written)
     ---@param selection differ.model.Selection
     ---@return differ.DiffModel|nil reverted, boolean|nil refused
     local function reverted_text(model, selection)
+        -- absent and failed both read as nil, which the check below compares as empty
         local work = read(WORKTREE, ctx.root, entry.path) or ""
         if base() ~= model.old_text or work ~= model.new_text then
             notify("the file changed since the diff was drawn: re-reading", vim.log.levels.WARN)

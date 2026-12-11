@@ -240,7 +240,8 @@ function M.reword_kept(root)
     if not line or not (line:match("^reword ") or line:match("^r ")) then
         return false
     end
-    return exec.git({ "diff", "--cached", "--quiet" }, root) ~= nil
+    -- unread, nothing counts as kept, so the cancel is still reported
+    return exec.git_succeeds({ "diff", "--cached", "--quiet" }, root) == true
 end
 
 -- the pick a rebase or cherry-pick stopped on because it has nothing left to apply, as its
@@ -251,7 +252,8 @@ end
 function M.empty_pick(root)
     local dir = git_dir(root)
     local sha = dir and state_line(dir, "CHERRY_PICK_HEAD")
-    if not sha or exec.git({ "diff", "--cached", "--quiet" }, root) == nil then
+    -- unread, the pick doesn't count as empty, so nothing suggests dropping it
+    if not sha or exec.git_succeeds({ "diff", "--cached", "--quiet" }, root) ~= true then
         return nil
     end
     local out = exec.git({ "rev-parse", "--short", sha }, root)

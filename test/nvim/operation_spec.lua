@@ -961,6 +961,35 @@ describe(":Differ continue", function()
         end)
     end
 
+    it("refuses a continue when it can't list the conflicts", function()
+        local root = stopped("merge")
+        resolve_all(root)
+        local run_continue
+        vim.ui.select = function(items, _, on_choice)
+            run_continue = function()
+                on_choice(items[1])
+                local flushed = false
+                vim.schedule(function()
+                    flushed = true
+                end)
+                vim.wait(1000, function()
+                    return flushed
+                end)
+            end
+        end
+        continue.pick(root)
+        local gone = root .. ".gone"
+        assert(vim.uv.fs_rename(root, gone))
+        local ok, err = pcall(run_continue)
+        assert(vim.uv.fs_rename(gone, root))
+        assert(ok, err)
+        local refused = noted("couldn't list conflicts")
+        assert.is_not_nil(refused)
+        assert.are.equal(vim.log.levels.ERROR, refused.level)
+        assert.is_false(continue.running())
+        assert.are.equal("merge", git_src.operation(root))
+    end)
+
     it("completes only while an operation is in progress", function()
         local root = stopped("merge")
         in_repo(root)

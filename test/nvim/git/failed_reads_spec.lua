@@ -1,0 +1,465 @@
+-- a git read that fails is reported or refused, never taken as an empty answer
+local git_src = require("differ.git")
+local exec = require("differ.git.exec")
+local content = require("differ.git.content")
+local helpers = require("test.nvim.git.helpers")
+local git = helpers.git
+local write = helpers.write
+local fresh_repo = helpers.fresh_repo
+local failing_git = helpers.failing_git
+
+-- a repo whose only commit-to-be is staged: HEAD is unborn
+local function unborn_repo()
+    local root = vim.fn.tempname()
+    vim.fn.mkdir(root, "p")
+    git(root, "init", "-q")
+    write(root .. "/a.txt", "one\ntwo\n")
+    git(root, "add", "a.txt")
+    return root
+end
+
+-- run `fn` with `root` moved away, putting it back after
+local function moved_away(root, fn)
+    local gone = root .. ".gone"
+    assert(vim.uv.fs_rename(root, gone))
+    local ok, err = pcall(fn)
+    assert(vim.uv.fs_rename(gone, root))
+    assert(ok, err)
+end
+
+local function entry_for(root, path)
+    for _, sec in ipairs(git_src.status_sections(root)) do
+        for _, e in ipairs(sec.entries) do
+            if e.path == path then
+                return e
+            end
+        end
+    end
+end
+
+describe("exec.git_or_empty", function()
+    it("returns stdout, or empty when git fails", function()
+        local root = fresh_repo()
+        assert.are.equal("a.lua\n", exec.git_or_empty({ "ls-files" }, root, "spec"))
+        assert.are.equal("", exec.git_or_empty({ "rev-parse", "nope" }, root, "spec"))
+    end)
+
+    it("needs a why", function()
+        local root = fresh_repo()
+        local ok, err = pcall(exec.git_or_empty, { "ls-files" }, root, "")
+        assert.is_false(ok)
+        assert.is_truthy(tostring(err):find("git_or_empty needs a why", 1, true))
+    end)
+end)
+
+describe("exec.git_succeeds", function()
+    it("answers with git's exit code", function()
+        local root = fresh_repo()
+        assert.is_true(exec.git_succeeds({ "rev-parse", "--verify", "--quiet", "HEAD" }, root))
+        assert.is_false(exec.git_succeeds({ "rev-parse", "--verify", "--quiet", "nope" }, root))
+    end)
+
+    it("fails on any other exit", function()
+        local root = fresh_repo()
+        local gone = root .. ".gone"
+        assert(vim.uv.fs_rename(root, gone))
+        vim.fn.mkdir(root, "p")
+        local ok, err = exec.git_succeeds({ "rev-parse", "--verify", "--quiet", "HEAD" }, root)
+        vim.fn.delete(root, "d")
+        assert(vim.uv.fs_rename(gone, root))
+        assert.is_nil(ok)
+        assert.is_truthy(err:find("not a git repository", 1, true))
+    end)
+end)
+
+describe("failed reads", function()
+    it("lists a repo with no commits without an error", function()
+        local root = unborn_repo()
+        write(root .. "/b.txt", "new\n")
+        _G.notifs = {}
+        local sections, err = git_src.status_sections(root)
+        assert.is_nil(err)
+        local listed = {}
+        for _, sec in ipairs(sections) do
+            for _, e in ipairs(sec.entries) do
+                listed[#listed + 1] = e.path
+            end
+        end
+        table.sort(listed)
+        assert.are.same({ "a.txt", "b.txt" }, listed)
+        assert.are.same({}, _G.notifs)
+    end)
+
+    it("discards an untracked file in a repo with no commits", function()
+        local root = unborn_repo()
+        write(root .. "/b.txt", "new\n")
+        local keys = require("differ.ui.help").keys("panel")
+        assert.is_true(git_src.discard(keys, root, entry_for(root, "b.txt")))
+        assert.is_nil(vim.uv.fs_stat(root .. "/b.txt"))
+    end)
+
+    it("refuses a discard when it can't tell whether the path is a submodule", function()
+        local root = unborn_repo()
+        _G.notifs = {}
+        local keys = require("differ.ui.help").keys("panel")
+        assert.is_false(git_src.discard(keys, root, entry_for(root, "a.txt")))
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(msg:find("couldn't tell whether a.txt is a submodule", 1, true))
+        assert.is_truthy(vim.uv.fs_stat(root .. "/a.txt"))
+        assert.are.equal("one\ntwo\n", helpers.indexed(root, "a.txt"))
+    end)
+
+    it("reports a conflict's stages it can't read", function()
+        local root = fresh_repo()
+        moved_away(root, function()
+            local model, err = require("differ.merge.model").build(root, "a.lua", nil)
+            assert.is_nil(model)
+            assert.is_truthy(err:find("couldn't read a.lua's conflict stages", 1, true))
+        end)
+    end)
+
+    it("keeps a row in the review walk while its status can't be read", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local p = helpers.open_panel()
+        local entry = entry_for(root, "a.lua")
+        moved_away(root, function()
+            p.review.accept(entry, false)
+            assert.is_false(p.review.accepted(entry, false))
+        end)
+        p:close()
+    end)
+
+    it("reports the local changes it can't list", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local p = helpers.open_panel()
+        assert.are.same({ ["a.lua"] = true }, p.review.local_paths())
+        _G.notifs = {}
+        moved_away(root, function()
+            assert.are.same({}, p.review.local_paths())
+        end)
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(msg:find("couldn't list the local changes", 1, true))
+        p:close()
+    end)
+
+    it("reports a commit message it can't read", function()
+        local root = fresh_repo()
+        _G.notifs = {}
+        assert.is_nil(git_src.commit_message(root, "0123456789abcdef"))
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(msg:find("couldn't read 0123456's message", 1, true))
+    end)
+
+    it("reads no branch in a repo with no commits, quietly", function()
+        local root = unborn_repo()
+        _G.notifs = {}
+        assert.is_nil(git_src.head_branch(root))
+        assert.are.same({}, _G.notifs)
+    end)
+
+    it("reports a take whose conflict stages it can't read", function()
+        local root = fresh_repo()
+        _G.notifs = {}
+        moved_away(root, function()
+            require("differ.merge.whole").take({ root = root, path = "a.lua" }, "ours")
+        end)
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(
+            msg:find("take ours failed: couldn't read a.lua's conflict stages", 1, true)
+        )
+    end)
+
+    it("counts staged content it can't read as unheld", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        git(root, "add", "a.lua")
+        local whole_file = require("differ.git.staging.whole_file")
+        local ctx = { root = root }
+        local entry = entry_for(root, "a.lua")
+        assert.is_false(whole_file.live_mode_hidden(ctx, entry))
+        assert.is_false(whole_file.unheld_entry(ctx, entry))
+        moved_away(root, function()
+            assert.is_true(whole_file.live_mode_hidden(ctx, entry))
+            assert.is_true(whole_file.unheld_entry(ctx, entry))
+        end)
+    end)
+
+    it("moves the view off a discarded file onto a row it can't read", function()
+        local root = vim.fn.tempname()
+        vim.fn.mkdir(root, "p")
+        git(root, "init", "-q")
+        write(root .. "/staged.txt", "one\n")
+        local sub = root .. "/sub"
+        vim.fn.mkdir(sub, "p")
+        git(sub, "init", "-q")
+        git(sub, "commit", "-q", "--allow-empty", "-m", "one")
+        git(root, "add", "staged.txt", "sub")
+        write(root .. "/untracked.txt", "new\n")
+        vim.cmd.edit(root .. "/staged.txt")
+        git_src.panel({})
+        local p = assert(require("differ.panel").current())
+        vim.api.nvim_win_set_cursor(p.winid, { helpers.file_line(p, "untracked.txt"), 0 })
+        p:select(true)
+        assert.are.equal("untracked.txt", helpers.view_in_origin(p).model.path)
+        helpers.confirming(1, function()
+            p:discard()
+        end)
+        assert.is_nil(vim.uv.fs_stat(root .. "/untracked.txt"))
+        local v = helpers.view_in_origin(p)
+        p:close()
+        assert.are.equal("sub", v.model.path)
+        assert.is_truthy(v.model.notice:find("Couldn't read sub's change: ", 1, true))
+    end)
+
+    it("refuses whole-file staging when the index can't be read", function()
+        local root = fresh_repo()
+        git(root, "rm", "-q", "a.lua")
+        local ctx = {
+            root = root,
+            keys = require("differ.ui.help").keys("diff"),
+            refresh = function() end,
+            retarget = function() end,
+        }
+        local entry = entry_for(root, "a.lua")
+        local model = git_src.model({ old = content.HEAD, new = content.INDEX }, root, entry)
+        local staging = require("differ.git.staging.frozen").for_index(ctx, entry, model, false)
+        _G.notifs = {}
+        moved_away(root, function()
+            assert.is_false(staging.apply(model, nil, false))
+        end)
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(msg:find("couldn't read the index", 1, true))
+    end)
+
+    it("refuses a staged-file discard when its status can't be read", function()
+        local root = fresh_repo()
+        git(root, "rm", "-q", "a.lua")
+        local ctx = {
+            root = root,
+            keys = require("differ.ui.help").keys("diff"),
+            refresh = function() end,
+            retarget = function() end,
+        }
+        local entry = entry_for(root, "a.lua")
+        local model = git_src.model({ old = content.HEAD, new = content.INDEX }, root, entry)
+        local staging = require("differ.git.staging.frozen").for_index(ctx, entry, model, false)
+        assert.is_function(staging.revert)
+        _G.notifs = {}
+        moved_away(root, function()
+            assert.is_false(staging.revert(model))
+        end)
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(msg:find("discard skipped: couldn't read a.lua's status", 1, true))
+        assert.are.equal("", git(root, "ls-files", "a.lua"))
+    end)
+
+    it("refuses a discard when the status can't be read", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        local keys = require("differ.ui.help").keys("panel")
+        local entry = entry_for(root, "a.lua")
+        _G.notifs = {}
+        moved_away(root, function()
+            assert.is_false(git_src.discard(keys, root, entry))
+        end)
+        local msg = _G.notifs[#_G.notifs].msg
+        assert.is_truthy(msg:find("discard skipped: couldn't read a.lua's status", 1, true))
+        assert.are.equal("local x = 2\nreturn x\n", helpers.worktree(root, "a.lua"))
+    end)
+
+    it("keeps the view on its file when the change list can't be read", function()
+        local root = helpers.partly_staged_repo()
+        local p, v = helpers.open_panel()
+        v:toggle_local()
+        local shown = helpers.view_in_origin(p)
+        assert.are.equal("LOCAL", shown.staging.badge)
+        _G.notifs = {}
+        moved_away(root, function()
+            shown:toggle_local()
+        end)
+        local last = _G.notifs[#_G.notifs]
+        local v2 = helpers.view_in_origin(p)
+        p:close()
+        assert.are.equal("a.lua", v2.model.path)
+        assert.are.equal("LOCAL", v2.staging.badge)
+        assert.is_truthy(last.msg:find("couldn't list changes: ", 1, true))
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+    end)
+
+    it("stays out of the commit preview when the change list can't be read", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "staged\n")
+        git(root, "add", "a.lua")
+        vim.cmd.edit(root .. "/a.lua")
+        local p, v = helpers.open_panel()
+        _G.notifs = {}
+        moved_away(root, function()
+            v:toggle_commit_preview()
+        end)
+        local last = _G.notifs[#_G.notifs]
+        helpers.view_in_origin(p):toggle_commit_preview()
+        local title = p.sections[1].title
+        p:close()
+        assert.is_truthy(last.msg:find("couldn't list changes: ", 1, true))
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+        assert.are.equal("Staged changes", title)
+    end)
+
+    it("returns the err of a conflict listing it can't read", function()
+        local root = fresh_repo()
+        moved_away(root, function()
+            local paths, err = git_src.conflicted(root)
+            assert.is_nil(paths)
+            assert.is_not_nil(err)
+        end)
+    end)
+
+    it("opens no range-history file whose commit's parent it can't read", function()
+        local root = fresh_repo()
+        for _, text in ipairs({ "two\n", "three\n" }) do
+            write(root .. "/a.lua", text)
+            git(root, "commit", "-q", "-am", text)
+        end
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.range_history({ range = "HEAD~2..HEAD" })
+        local h = require("differ.history").current()
+        h:_set_expanded(2, true)
+        h:render()
+        _G.notifs = {}
+        moved_away(root, function()
+            h:_open_file(2, 1)
+        end)
+        local last = _G.notifs[#_G.notifs]
+        h:close()
+        assert.is_truthy(last.msg:find("couldn't read [%x]+'s parent: "))
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+    end)
+
+    it("returns the err of an untracked listing it can't read", function()
+        local root = fresh_repo()
+        moved_away(root, function()
+            local paths, err = git_src.untracked(root)
+            assert.are.same({}, paths)
+            assert.is_not_nil(err)
+        end)
+    end)
+
+    it("reports a range-history commit whose files it can't list", function()
+        local root = fresh_repo()
+        for _, text in ipairs({ "two\n", "three\n" }) do
+            write(root .. "/a.lua", text)
+            git(root, "commit", "-q", "-am", text)
+        end
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.range_history({ range = "HEAD~2..HEAD" })
+        local h = require("differ.history").current()
+        _G.notifs = {}
+        moved_away(root, function()
+            vim.api.nvim_win_set_cursor(h.winid, { h:_commit_line(2), 0 })
+            h:toggle_fold()
+        end)
+        local last = _G.notifs[#_G.notifs]
+        local expanded = h:_is_expanded(2)
+        h:close()
+        assert.is_true(expanded)
+        assert.is_truthy(last.msg:find("couldn't list [%x]+'s files: "))
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+    end)
+
+    -- a `diff --raw` read with exactly these args after `diff --raw`
+    local function raw_read(...)
+        local want = { ... }
+        return function(args)
+            local at = vim.fn.index(args, "--raw")
+            return at >= 0 and vim.deep_equal(vim.list_slice(args, at + 2), want)
+        end
+    end
+
+    it("refuses S when the worktree's mode can't be read", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local p, v = helpers.open_panel()
+        _G.notifs = {}
+        failing_git(raw_read("--", "a.lua"), "fatal: stub", function()
+            v:stage_all()
+        end)
+        local last = _G.notifs[#_G.notifs]
+        p:close()
+        assert.are.equal(helpers.V1, helpers.indexed(root, "a.lua"))
+        assert.are.equal("differ: couldn't read a.lua's mode: fatal: stub", last.msg)
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+    end)
+
+    it("refuses U when the index's mode can't be read", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        git(root, "add", "a.lua")
+        vim.cmd.edit(root .. "/a.lua")
+        local p, v = helpers.open_panel()
+        _G.notifs = {}
+        failing_git(raw_read("--cached", "--", "a.lua"), "fatal: stub", function()
+            helpers.confirming(1, function()
+                v:unstage_all()
+            end)
+        end)
+        local last = _G.notifs[#_G.notifs]
+        p:close()
+        assert.are.equal("local x = 2\nreturn x\n", helpers.indexed(root, "a.lua"))
+        assert.are.equal("differ: couldn't read a.lua's mode: fatal: stub", last.msg)
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+    end)
+
+    it("refuses X on a whole-file row it can't tell from a submodule", function()
+        local root = fresh_repo()
+        write(root .. "/a.bin", "\0one\n")
+        git(root, "add", "a.bin")
+        git(root, "commit", "-q", "-m", "bin")
+        write(root .. "/a.bin", "\0two\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local p, v
+        failing_git(raw_read("HEAD", "--", "a.bin"), "fatal: stub", function()
+            p, v = helpers.open_panel()
+        end)
+        _G.notifs = {}
+        local prompt = helpers.confirming(1, function()
+            v:revert_hunk()
+        end)
+        local last = _G.notifs[#_G.notifs]
+        p:close()
+        assert.are.equal("a.bin", v.model.path)
+        assert.is_nil(prompt)
+        assert.are.equal(
+            "differ: couldn't tell whether a.bin is a submodule: fatal: stub",
+            last.msg
+        )
+        assert.are.equal(vim.log.levels.WARN, last.level)
+        local fd = assert(io.open(root .. "/a.bin", "rb"))
+        assert.are.equal("\0two\n", fd:read("*a"))
+        fd:close()
+    end)
+
+    it("reports a base branch it can't resolve", function()
+        local root = fresh_repo()
+        vim.cmd.edit(root .. "/a.lua")
+        _G.notifs = {}
+        local base
+        failing_git(
+            function(args)
+                return vim.tbl_contains(args, "--verify")
+            end,
+            "fatal: stub",
+            function()
+                base = git_src.resolve_base()
+            end
+        )
+        local last = _G.notifs[#_G.notifs]
+        assert.is_nil(base)
+        assert.are.equal("differ: couldn't resolve a base branch: fatal: stub", last.msg)
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+    end)
+end)

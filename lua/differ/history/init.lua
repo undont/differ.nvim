@@ -74,7 +74,7 @@ History.__index = History
 ---@field on_select? fun(commit: differ.git.Commit)
 ---@field expand? fun(commit: differ.git.Commit): differ.FileEntry[]
 ---@field on_file? fun(commit: differ.git.Commit, entry: differ.FileEntry)
----@field commit_message? fun(commit: differ.git.Commit): string -- full message for the details float
+---@field commit_message? fun(commit: differ.git.Commit): string|nil -- full message for the details float
 ---@field on_close? fun()
 ---@field path string
 ---@field keymaps? table<string, string|string[]|false> -- resolved history action -> lhs
