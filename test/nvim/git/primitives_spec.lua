@@ -94,6 +94,35 @@ describe("git.read / changed_files", function()
     end)
 end)
 
+describe("exec.base", function()
+    local exec = require("differ.git.exec")
+
+    it("is HEAD once there is a commit", function()
+        assert.are.equal("HEAD", exec.base(fresh_repo()))
+    end)
+
+    it("is the empty tree in a repo with no commits", function()
+        local root = helpers.no_commits_repo()
+        local empty = vim.trim(git(root, "hash-object", "-t", "tree", "/dev/null"))
+        assert.are.equal(empty, exec.base(root))
+    end)
+
+    it("is the sha256 empty tree in a sha256 repo with no commits", function()
+        local root = vim.fn.tempname()
+        vim.fn.mkdir(root, "p")
+        git(root, "init", "-q", "--object-format=sha256")
+        local base = assert(exec.base(root))
+        assert.are.equal(64, #base)
+        assert.are.equal("tree\n", git(root, "cat-file", "-t", base))
+    end)
+
+    it("reports a failed read", function()
+        local base, err = exec.base(vim.fn.tempname())
+        assert.is_nil(base)
+        assert.is_not_nil(err)
+    end)
+end)
+
 -- a file name with glob characters, next to a file its glob matches
 describe("git pathspecs", function()
     it("unstages only the file named, not the files its glob matches", function()

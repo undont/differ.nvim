@@ -284,6 +284,26 @@ function M.git_or_empty(args, cwd, why)
     return out
 end
 
+-- the tree a read that names HEAD compares against: HEAD, or the empty tree in a repo
+-- with no commits. read each call, since the first commit changes the answer
+---@param root string
+---@return string|nil rev, string|nil err
+---@nodiscard
+function M.base(root)
+    local born, err = M.git_succeeds({ "rev-parse", "-q", "--verify", "HEAD" }, root)
+    if born == nil then
+        return nil, err
+    end
+    if born then
+        return "HEAD"
+    end
+    local out, hash_err = M.git({ "hash-object", "-t", "tree", "/dev/null" }, root)
+    if not out then
+        return nil, hash_err
+    end
+    return M.chomp(out)
+end
+
 -- `lead`, followed by what git said when it said anything
 ---@param lead string
 ---@param stderr string|nil

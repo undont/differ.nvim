@@ -843,6 +843,24 @@ describe(":Differ panel staging (slice C)", function()
         p:close()
     end)
 
+    it("unstages all in a repo with no commits", function()
+        local root = helpers.no_commits_repo()
+        write(root .. "/a.lua", "a\n")
+        write(root .. "/b.lua", "b\n")
+        git(root, "add", "a.lua", "b.lua")
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.panel({})
+        local p = Panel.current()
+        assert.is_not_nil(entry_of(p, "a.lua", true))
+
+        p:stage_op("unstage_all")
+        assert.are.equal("", git(root, "ls-files"))
+        assert.is_nil(entry_of(p, "a.lua", true))
+        assert.is_nil(entry_of(p, "b.lua", true))
+        assert.is_not_nil(entry_of(p, "a.lua", false))
+        p:close()
+    end)
+
     -- run `fn` with vim.fn.confirm answering `choice`, returning every prompt shown
     local function prompts_of(choice, fn)
         local orig, shown = vim.fn.confirm, {}
