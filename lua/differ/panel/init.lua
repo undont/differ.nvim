@@ -9,6 +9,7 @@
 local tree = require("differ.panel.tree")
 local render = require("differ.panel.render")
 local set_wo = require("differ.util.win").set_local
+local no_columns = require("differ.util.win").no_columns
 local ensure_origin = require("differ.util.win").ensure_origin
 local bind = require("differ.util.keymap").bind
 
@@ -1496,10 +1497,7 @@ function Panel:_setup_window()
     local win = assert(self.winid)
     -- window-local only: a plain vim.wo[win] write also sets the global default
     -- (omits scope), leaking the panel's chrome onto every other window
-    set_wo(win, "number", false)
-    set_wo(win, "relativenumber", false)
-    set_wo(win, "signcolumn", "no")
-    set_wo(win, "foldcolumn", "0")
+    no_columns(win)
     set_wo(win, "wrap", false)
     set_wo(win, "cursorline", true)
     set_wo(win, "cursorlineopt", "line")

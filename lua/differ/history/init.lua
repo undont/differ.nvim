@@ -7,6 +7,7 @@
 -- commit-shaped, so it doesn't reuse panel/tree.lua; it keeps its own per-line meta
 
 local set_wo = require("differ.util.win").set_local
+local no_columns = require("differ.util.win").no_columns
 local ensure_origin = require("differ.util.win").ensure_origin
 local date_util = require("differ.util.date")
 local bind = require("differ.util.keymap").bind
@@ -731,10 +732,7 @@ end
 -- window appearance + buffer-local keymaps
 function History:_setup_window()
     local win = assert(self.winid)
-    set_wo(win, "number", false)
-    set_wo(win, "relativenumber", false)
-    set_wo(win, "signcolumn", "no")
-    set_wo(win, "foldcolumn", "0")
+    no_columns(win)
     set_wo(win, "wrap", false)
     set_wo(win, "cursorline", true)
     set_wo(win, "cursorlineopt", "line")
