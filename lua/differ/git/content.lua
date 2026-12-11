@@ -192,6 +192,19 @@ function M.raw_line(root, args, entry)
     return out
 end
 
+-- the entry's HEAD<->worktree `diff --raw` line, against the empty tree before the
+-- first commit. nil and err as raw_line
+---@param root string
+---@param entry differ.FileEntry
+---@return string|nil line, string|nil err
+function M.head_raw_line(root, entry)
+    local base, err = exec.base(root)
+    if not base then
+        return nil, err or ""
+    end
+    return M.raw_line(root, { base }, entry)
+end
+
 -- a file's three diffs over texts already read: HEAD<->worktree to show, and the two
 -- real pairs its marks come from
 ---@param root string

@@ -7,7 +7,7 @@ local exec = require("differ.git.exec")
 local help = require("differ.ui.help")
 local index_ops = require("differ.git.index")
 local set_staged = index_ops.set_staged
-local raw_line = require("differ.git.content").raw_line
+local head_raw_line = require("differ.git.content").head_raw_line
 local diff_view = require("differ.git.staging.diff_view")
 local diff_view_staging, hides_staged = diff_view.diff_view_staging, diff_view.hides_staged
 local untracked_lines = diff_view.untracked_lines
@@ -98,7 +98,7 @@ local function for_head_work(ctx, entry, diff)
     -- X puts a mode change or a binary file back as HEAD has it. a move stays with the
     -- panel row's keys, and a submodule has no X
     if entry.status == "M" then
-        local line, err = raw_line(ctx.root, { "HEAD" }, entry)
+        local line, err = head_raw_line(ctx.root, entry)
         local head_mode, work_mode = nil, nil
         if line then
             head_mode, work_mode = rev.parse_raw_modes(line)
