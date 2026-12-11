@@ -63,3 +63,7 @@ If a formatter reformats the markers anyway, differ notices on save, refuses to 
 ## render-markdown.nvim in the merge result
 
 The merge result disables in-buffer markdown rendering for the session so the conflict markers aren't concealed as block-quotes, restoring it on close.
+
+## A statuscolumn plugin loaded after differ opened
+
+differ's panel, history and PR overview turn off every column, `statuscolumn` included, and the diff buffers draw their own. A statuscolumn plugin set up while one of those windows is already open (for example, something lazy-loaded on `BufReadPre`) writes its column into every open window, over differ's. List `differpanel`, `differhistory` and `differdiff` in its filetype ignore list (statuscol.nvim's `ft_ignore`).

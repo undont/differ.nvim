@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Under a global `statuscolumn`, the file panel, history and PR overview drew a blank gutter; they now sit flush
+
+## [0.2.50] — 2026-12-11
+
+### Fixed
+
 - In a repo with no commits, `U` failed with git's `HEAD` error; it now unstages everything
 - In a repo with no commits, rows showed no `+N -M` counts and the help-line total was 0; they now count the staged additions
 - In a repo with no commits, `X` refused a staged file with git's `HEAD` error; it now discards it, and refuses only a submodule, as it does in a repo with commits
