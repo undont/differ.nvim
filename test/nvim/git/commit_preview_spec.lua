@@ -1131,7 +1131,7 @@ describe(":Differ diff hunk staging", function()
         return table.concat(chars)
     end
 
-    it("redraws the winbar tally as soon as a hunk is unstaged", function()
+    it("redraws the winbar tally once a hunk is unstaged", function()
         partly_staged_repo()
         local p, v = open_panel()
         local col = v.columns[#v.columns]
@@ -1139,7 +1139,11 @@ describe(":Differ diff hunk staging", function()
         vim.api.nvim_win_set_cursor(col.winid, { hunk_line(v, 1), 0 })
         local before = drawn_winbar(v)
         v:unstage_hunk()
-        local after = drawn_winbar(v)
+        local after
+        vim.wait(200, function()
+            after = drawn_winbar(v)
+            return after:find("1 staged", 1, true) ~= nil
+        end)
         p:close()
         assert.is_truthy(before:find("2 staged", 1, true))
         assert.is_truthy(after:find("1 staged", 1, true))

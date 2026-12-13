@@ -1902,7 +1902,11 @@ function View:_after_staging()
     self.staging.refresh()
     self:_paint_staged()
     self:_paint_cursorline() -- re-lift the cursor tint above the fresh staged fill
-    vim.cmd.redrawstatus({ bang = true })
+    -- deferred past the mapping: on nvim 0.12 a repaint inside it leaves a `%S` statusline
+    -- showing the key as `~@<fd>`
+    vim.schedule(function()
+        vim.cmd.redrawstatus({ bang = true })
+    end)
 end
 
 -- S: stage every hunk in the file, or, when they're all staged already (nothing left to
