@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- On nvim 0.12, staging with `showcmdloc=statusline` left `~@<fd>` in a `%S` statusline; it now clears once the key finishes
+
+## [0.2.51] — 2026-12-13
+
+### Fixed
+
 - Under a global `statuscolumn`, the file panel, history and PR overview drew a blank gutter; they now sit flush
 
 ## [0.2.50] — 2026-12-11

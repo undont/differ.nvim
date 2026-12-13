@@ -240,6 +240,35 @@ describe(":Differ diff hunk staging", function()
         p:close()
     end)
 
+    it("repaints the statusline once the staging key has finished", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local p, v = open_panel()
+
+        _G.differ_test_status_evals = 0
+        function _G.differ_test_status()
+            _G.differ_test_status_evals = _G.differ_test_status_evals + 1
+            return ""
+        end
+        local winid = v.columns[#v.columns].winid
+        vim.wo[winid].statusline = "%!v:lua.differ_test_status()"
+        vim.cmd.redrawstatus({ bang = true })
+        local before = _G.differ_test_status_evals
+
+        vim.api.nvim_win_set_cursor(p.origin_win, { 1, 0 })
+        v:stage_hunk()
+        assert.are.equal("staged", v:_hunk_state(1))
+        assert.are.equal(before, _G.differ_test_status_evals) -- not inside the key
+        vim.wait(200, function()
+            return _G.differ_test_status_evals > before
+        end)
+        assert.is_true(_G.differ_test_status_evals > before)
+
+        _G.differ_test_status, _G.differ_test_status_evals = nil, nil
+        p:close()
+    end)
+
     it("re-sources the open diff on an external change, not just the panel list", function()
         local root = fresh_repo()
         write(root .. "/a.lua", "local x = 2\nreturn x\n") -- a.lua modified
