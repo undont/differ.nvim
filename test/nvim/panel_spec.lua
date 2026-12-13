@@ -374,6 +374,17 @@ describe("panel runtime position", function()
         end)
     end
 
+    it("clears a global statuscolumn on the panel window", function()
+        local saved = vim.go.statuscolumn
+        vim.o.statuscolumn = "%l "
+        local p = panel({ fe("a.lua") })
+        p:open()
+        local got = vim.wo[p.winid].statuscolumn
+        p:close()
+        vim.o.statuscolumn = saved
+        assert.are.equal("", got)
+    end)
+
     it("re-positions live through every edge, keeping one panel + buffer", function()
         local p = panel({ fe("a.lua") })
         p:open()

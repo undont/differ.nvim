@@ -476,10 +476,7 @@ end
 ---@param win integer
 local function setup_window(win)
     local set_wo = require("differ.util.win").set_local
-    set_wo(win, "number", false)
-    set_wo(win, "relativenumber", false)
-    set_wo(win, "signcolumn", "no")
-    set_wo(win, "foldcolumn", "0")
+    require("differ.util.win").no_columns(win)
     -- the window is taken over from another surface, so mirror the global rather
     -- than inherit whatever local cursorline it was left with
     set_wo(win, "cursorline", vim.go.cursorline)

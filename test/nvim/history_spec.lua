@@ -403,6 +403,19 @@ describe("history runtime position", function()
         end)
     end
 
+    it("clears a global statuscolumn on the history window", function()
+        local root = repo_with_history()
+        vim.cmd.edit(root .. "/a.lua")
+        local saved = vim.go.statuscolumn
+        vim.o.statuscolumn = "%l "
+        git_src.history({})
+        local h = History.current()
+        local got = vim.wo[h.winid].statuscolumn
+        h:close()
+        vim.o.statuscolumn = saved
+        assert.are.equal("", got)
+    end)
+
     it("re-positions live through every edge, keeping one panel + buffer", function()
         local root = repo_with_history()
         vim.cmd.edit(root .. "/a.lua")

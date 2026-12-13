@@ -232,6 +232,16 @@ describe("pr overview <-> review navigation loop", function()
         vim.o.cursorline = had_cursorline
     end)
 
+    it("the overview page clears a global statuscolumn", function()
+        local saved = vim.go.statuscolumn
+        vim.o.statuscolumn = "%l "
+        local restore = open_overview(default_responses())
+        local got = vim.wo[pr.current_session().overview_win].statuscolumn
+        vim.o.statuscolumn = saved
+        restore()
+        assert.are.equal("", got)
+    end)
+
     it("<CR> on a thread row enters the review with the cursor on the anchored diff row", function()
         local restore = open_overview(default_responses())
 
