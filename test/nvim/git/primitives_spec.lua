@@ -629,6 +629,16 @@ describe("git.file_entries (rev-pair sources)", function()
         )
     end)
 
+    it("unions in an untracked nested repo as one uncounted row", function()
+        local root = fresh_repo()
+        helpers.nested_repo(root, "sub")
+
+        local entries = git_src.file_entries(git_src.resolve(rev.source({}), root), root)
+        assert.are.same({
+            { status = "?", path = "sub", additions = 0, deletions = 0, nested = true },
+        }, entries)
+    end)
+
     it("counts an untracked file's real lines, but 0 for binary content", function()
         local root = fresh_repo()
         write(root .. "/multi.lua", "one\ntwo\nthree\n")
@@ -646,6 +656,31 @@ describe("git.file_entries (rev-pair sources)", function()
 end)
 
 describe("git.status_sections", function()
+    it("lists an untracked nested repo as one uncounted row", function()
+        local root = fresh_repo()
+        helpers.nested_repo(root, "sub")
+
+        local sections = git_src.status_sections(root)
+        local untracked
+        for _, sec in ipairs(sections) do
+            if sec.title == "Untracked" then
+                untracked = sec.entries
+            end
+        end
+        assert.are.same({
+            {
+                path = "sub",
+                status = "?",
+                additions = 0,
+                deletions = 0,
+                x = "?",
+                y = "?",
+                review = "unstaged",
+                nested = true,
+            },
+        }, untracked)
+    end)
+
     it("counts an untracked file's real lines, same as file_entries", function()
         local root = fresh_repo()
         write(root .. "/multi.lua", "one\ntwo\nthree\n")
@@ -686,6 +721,16 @@ describe("git.status_sections", function()
         local root = fresh_repo()
         git(root, "rm", "-q", "--cached", "a.lua")
         assert.are.same({ { "Staged", "a.lua", "D", true } }, rows_of(root))
+    end)
+
+    -- the same for a submodule's gitlink, whose checkout git lists as a nested repo
+    it("folds a removed gitlink's repo on disk into its one Staged row", function()
+        local root = fresh_repo()
+        helpers.nested_repo(root, "sub")
+        git(root, "add", "sub")
+        git(root, "commit", "-q", "-m", "gitlink")
+        git(root, "rm", "-q", "--cached", "sub")
+        assert.are.same({ { "Staged", "sub", "D", true } }, rows_of(root))
     end)
 
     it("refuses to discard a kept deletion over its copy on disk", function()

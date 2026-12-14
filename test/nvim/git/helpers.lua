@@ -33,6 +33,17 @@ local function fresh_repo()
     return root
 end
 
+-- an untracked repo with one commit at `root`/`name`, which git lists as one `? name/`
+local function nested_repo(root, name)
+    local sub = root .. "/" .. name
+    vim.fn.mkdir(sub, "p")
+    git(sub, "init", "-q")
+    write(sub .. "/f.txt", "f\n")
+    git(sub, "add", "f.txt")
+    git(sub, "commit", "-q", "-m", "one")
+    return sub
+end
+
 -- a fresh repo with no commits
 local function no_commits_repo()
     local root = vim.fn.tempname()
@@ -240,6 +251,7 @@ return {
     V1 = V1,
     fresh_repo = fresh_repo,
     no_commits_repo = no_commits_repo,
+    nested_repo = nested_repo,
     file_line = file_line,
     view_in_origin = view_in_origin,
     open_panel = open_panel,

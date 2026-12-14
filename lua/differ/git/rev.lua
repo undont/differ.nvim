@@ -213,6 +213,7 @@ end
 ---@field previous_path string|nil  -- source path on rename/copy
 ---@field modes differ.git.Modes|nil  -- tracked, unconflicted rows
 ---@field index_sha string|nil  -- the stage-0 blob, all zeros when the index has none
+---@field nested boolean|nil  -- an untracked git repo, listed whole
 
 ---@class differ.git.Modes
 ---@field head string
@@ -231,6 +232,17 @@ local function status_letter(c)
         return " "
     end
     return c
+end
+
+-- an untracked path as git lists it, and whether it names a nested repo: git stops at
+-- one and lists it as the dir with a trailing `/`, which is stripped
+---@param path string
+---@return string path, boolean|nil nested
+function M.untracked_path(path)
+    if path:sub(-1) == "/" then
+        return path:sub(1, -2), true
+    end
+    return path, nil
 end
 
 -- parse `git status --porcelain=v2 --branch -z -uall`. X is the staged (HEAD<->index)
@@ -255,7 +267,10 @@ function M.parse_status(out)
             elseif key == "branch.head" and value ~= "(detached)" then
                 branch = value
             end
-        elseif kind == "?" or kind == "!" then
+        elseif kind == "?" then
+            local path, nested = M.untracked_path(rec:sub(3))
+            entries[#entries + 1] = { x = kind, y = kind, path = path, nested = nested }
+        elseif kind == "!" then
             entries[#entries + 1] = { x = kind, y = kind, path = rec:sub(3) }
         elseif fields then
             local entry = {

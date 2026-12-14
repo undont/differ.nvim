@@ -678,12 +678,18 @@ function M.file_entries(source, root)
         if untracked_err then
             return {}, untracked_err
         end
-        for _, path in ipairs(untracked) do
+        for _, listed in ipairs(untracked) do
+            local path, nested = rev.untracked_path(listed)
+            local additions = 0
+            if not nested then
+                additions = untracked_additions(root, path)
+            end
             out[#out + 1] = {
                 path = path,
                 status = "?",
-                additions = untracked_additions(root, path),
+                additions = additions,
                 deletions = 0,
+                nested = nested,
             }
         end
     end
@@ -767,6 +773,7 @@ local function status_row(s, status, counts, untracked)
         y = s.y,
         previous_path = s.previous_path,
         kept = (s.x == "D" and untracked[s.path]) or nil,
+        nested = s.nested,
         modes = s.modes,
         index_sha = s.index_sha,
     }
@@ -804,7 +811,7 @@ function M.status_sections(root, listing, renames)
             local section, status = row_of(s)
             local counts = s.x == "D" and staged_counts or head_counts
             local row = status_row(s, status, counts, untracked)
-            if status == "?" then
+            if status == "?" and not s.nested then
                 row.additions = untracked_additions(root, s.path)
             end
             local list = rows[section]
