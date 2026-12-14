@@ -94,6 +94,17 @@ describe("panel.render.lines", function()
         assert.are.equal("a.lua", out.lines[1]:sub(m.name_col + 1, m.name_col + 5))
     end)
 
+    it("passes a nested repo's flag to icon_for", function()
+        local sub = entry("sub", "?")
+        sub.nested = true
+        local root = tree.build({ sub, entry("u.lua", "?") })
+        local icon_for = function(_, nested)
+            return nested and "R" or "F"
+        end
+        local out = render.lines({ { rows = tree.rows(root, "tree", {}) } }, nil, icon_for)
+        assert.are.same({ "? R sub", "? F u.lua" }, out.lines)
+    end)
+
     it("renders a collapsed dir with a closed fold arrow and trailing slash", function()
         local root = tree.build({ entry("src/a.lua"), entry("src/b.lua") })
         local out = render.lines({ { rows = tree.rows(root, "tree", { ["src"] = true }) } })

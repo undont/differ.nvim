@@ -38,7 +38,10 @@ local function devicon_provider()
     if not ok then
         return nil
     end
-    return function(path)
+    return function(path, nested)
+        if nested then
+            return devicons.get_icon(".git", "git", { default = true })
+        end
         local name = path:match("[^/]+$") or path
         local ext = name:match("%.([^.]+)$")
         return devicons.get_icon(name, ext, { default = true })
@@ -124,7 +127,7 @@ local LINE_HL = {
 ---@field on_step fun(direction: "next"|"prev", left: differ.FileEntry|nil, new: differ.FileEntry)|nil
 ---@field review differ.panel.ReviewHooks|nil
 ---@field walk_order string[]|nil  -- the file rows' keys, in list order, when the open file opened
----@field icon_for nil|fun(path: string): string|nil, string|nil
+---@field icon_for nil|fun(path: string, nested: boolean|nil): string|nil, string|nil
 ---@field position string
 ---@field height integer
 ---@field width integer

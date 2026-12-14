@@ -61,14 +61,14 @@ end
 -- build the panel buffer lines and a parallel metadata list (one per line). an
 -- optional header (any in-progress operation, repo path, `Help: g?`, blank) prefixes the sections,
 -- and an optional `footer` rev appends a "Showing changes for:" block.
--- `icon_for(path)` (supplied by the runtime layer, nvim-web-devicons, so this
--- stays pure) returns a `(glyph, hl_group)` pair painted before each filename.
+-- `icon_for(path, nested)` (supplied by the runtime layer, nvim-web-devicons, so
+-- this stays pure) returns a `(glyph, hl_group)` pair painted before each filename.
 -- the +/- counts aren't in the line text: the runtime layer pins them to the
 -- right of the content column as a virtual-text extmark, so `width` (when given)
 -- only reserves room for them and truncates the filename to fit the rest
 ---@param blocks differ.panel.Block[]
 ---@param header differ.panel.Header|nil
----@param icon_for nil|fun(path: string): string|nil, string|nil
+---@param icon_for nil|fun(path: string, nested: boolean|nil): string|nil, string|nil
 ---@param footer string|nil  -- rev spec shown under "Showing changes for:"
 ---@param width integer|nil  -- panel window width; nil skips truncation (headless)
 ---@return { lines: string[], meta: differ.panel.LineMeta[] }
@@ -148,7 +148,7 @@ function M.lines(blocks, header, icon_for, footer, width)
                     m.viewed_end = #indent + #checkbox - 1 -- the glyph, less the trailing space
                 end
                 if icon_for then
-                    local glyph, hl = icon_for(e.path)
+                    local glyph, hl = icon_for(e.path, e.nested)
                     if glyph and glyph ~= "" then
                         m.icon_col = #prefix
                         m.icon_end = #prefix + #glyph

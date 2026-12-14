@@ -307,6 +307,25 @@ describe(":Differ panel", function()
         p:close()
     end)
 
+    it("draws devicons' git icon on a nested repo row, not a file icon", function()
+        local root = fresh_repo()
+        helpers.nested_repo(root, "sub")
+        write(root .. "/u.lua", "untracked\n")
+        vim.cmd.edit(root .. "/u.lua")
+        package.loaded["nvim-web-devicons"] = {
+            get_icon = function(name)
+                return name == ".git" and "G" or "F", "DevIcon" .. name
+            end,
+        }
+        local ok, err = pcall(git_src.panel, {})
+        package.loaded["nvim-web-devicons"] = nil
+        assert(ok, err)
+        local p = Panel.current()
+        assert.are.same({ "Untracked (2)", "? G sub", "? F u.lua" }, body(p))
+        assert.are.equal("DevIcon.git", p.meta[file_line(p, "sub")].icon_hl)
+        p:close()
+    end)
+
     it("re-sources one View in place as files are selected", function()
         local root = fresh_repo()
         write(root .. "/a.lua", "local x = 2\nreturn x\n") -- unstaged modify (Unstaged)
