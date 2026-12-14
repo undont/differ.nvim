@@ -905,7 +905,7 @@ describe(":Differ panel staging (slice C)", function()
             p:close()
             assert.is_nil(prompt)
             assert.are.equal(status, after)
-            assert.is_truthy(staged:find("^differ: sub .*git submodule add"), staged)
+            assert.is_truthy(staged:find("^differ: sub is a git repository"), staged)
             assert.is_truthy(
                 discarded:find("^differ: discard skipped: X .*git repository sub"),
                 discarded
@@ -939,7 +939,7 @@ describe(":Differ panel staging (slice C)", function()
             assert.are.equal("?? deep/er/\n", after_discard)
             assert.is_truthy(discarded:find("git repository deep/er", 1, true), discarded)
             assert.are.equal("A  deep/f.lua\n?? deep/er/\n", after_stage)
-            assert.is_truthy(staged:find("^differ: deep/er .*git submodule add"), staged)
+            assert.is_truthy(staged:find("^differ: deep/er is a git repository"), staged)
         end)
 
         it("leaves it out of s on a section header, which stages the rest", function()
@@ -956,7 +956,7 @@ describe(":Differ panel staging (slice C)", function()
             local status = git(root, "status", "--porcelain")
             p:close()
             assert.are.equal("A  u.lua\n?? sub/\n", status)
-            assert.is_truthy(staged:find("git submodule add", 1, true), staged)
+            assert.is_truthy(staged:find("is a git repository", 1, true), staged)
         end)
 
         it("leaves it out of S, which still stages a rename as one move", function()
@@ -976,7 +976,7 @@ describe(":Differ panel staging (slice C)", function()
             p:close()
             assert.is_nil(prompt)
             assert.are.equal("R  a.lua -> b.lua\nA  u.lua\n?? sub/\n", status)
-            assert.is_truthy(staged:find("^differ: sub .*git submodule add"), staged)
+            assert.is_truthy(staged:find("^differ: sub is a git repository"), staged)
         end)
     end)
 
@@ -2235,7 +2235,7 @@ describe(":Differ panel (zero-hunk entries)", function()
         assert.is_nil(prompt)
         assert.are.equal(status, after)
         for _, op in ipairs({ "stage_hunk", "stage_all", "stage_lines" }) do
-            assert.is_truthy(said[op]:find("^differ: sub .*git submodule add"), said[op])
+            assert.is_truthy(said[op]:find("^differ: sub is a git repository"), said[op])
         end
         for _, op in ipairs({ "revert_hunk", "revert_lines" }) do
             assert.is_truthy(said[op]:find("^differ: X .*git repository sub"), said[op])

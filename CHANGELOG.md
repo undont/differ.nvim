@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - An untracked nested git repo showed as a folder with a nameless row that opened on "Empty file"; it is now one row with a git icon, opening on "Untracked git repository"
-- `s` and `S` staged an untracked nested git repo as a bare gitlink, and `X` failed with a "discard failed" error; they now refuse it, `s` and `S` pointing to `git submodule add`, and act on the rest of a selection
+- `s` and `S` staged an untracked nested git repo as a bare gitlink, and `X` failed with a "discard failed" error; they now refuse it and act on the rest of a selection
 
 ## [0.2.52] — 2026-12-13
 
