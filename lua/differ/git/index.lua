@@ -42,7 +42,7 @@ end
 ---@param path string
 ---@return string
 local function nested_refusal(path)
-    return ("%s is a git repository; git submodule add adds it as a submodule"):format(path)
+    return ("%s is a git repository; add it with git submodule add"):format(path)
 end
 
 -- why staging refuses an entry, or nil: `git add` would take an untracked repo in as
