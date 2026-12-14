@@ -2085,6 +2085,23 @@ describe(":Differ panel (zero-hunk entries)", function()
         p:close()
     end)
 
+    it("opens an untracked nested repo on a notice, with nothing for s or X to act on", function()
+        local root = fresh_repo()
+        helpers.nested_repo(root, "sub")
+        vim.cmd.edit(root .. "/a.lua")
+
+        local p, v = open_only_entry(root)
+        assert.are.equal("sub", v.model.path)
+        assert.are.equal("Untracked git repository", v.model.notice)
+        local status = git(root, "status", "--porcelain")
+        assert.is_nil(confirming(1, function()
+            v:stage_hunk()
+            v:revert_hunk()
+        end))
+        assert.are.equal(status, git(root, "status", "--porcelain"))
+        p:close()
+    end)
+
     for _, kind in ipairs({ "a repo with commits", "a repo with no commits" }) do
         local function repo()
             if kind == "a repo with commits" then

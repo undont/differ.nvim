@@ -61,6 +61,10 @@ local function for_head_work(ctx, entry, diff)
     if not ctx.stageable then
         return nil
     end
+    -- an untracked repo has no file content to stage or revert
+    if entry.nested then
+        return { initial = "unstaged", whole_file = true, refresh = ctx.refresh }
+    end
     if by_line(entry) and #diff.hunks > 0 then
         local staging = diff_view_staging(ctx, entry, diff)
         if entry.x == "A" then

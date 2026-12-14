@@ -1025,7 +1025,13 @@ local function empty_notice(root, entry, model, args, args_err)
         if err then
             return exec.with_stderr(unread, err)
         end
-        return status == entry.status and empty_or_not or nil
+        if status ~= entry.status then
+            return nil
+        end
+        if entry.nested then
+            return "Untracked git repository"
+        end
+        return empty_or_not
     end
     if not args then
         return exec.with_stderr(unread, args_err)
