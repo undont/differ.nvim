@@ -63,7 +63,17 @@ local function for_head_work(ctx, entry, diff)
     end
     -- an untracked repo has no file content to stage or revert
     if entry.nested then
-        return { initial = "unstaged", whole_file = true, refresh = ctx.refresh }
+        local no_stage = index_ops.stage_refusal(entry)
+        local no_revert = index_ops.discard_refusal(ctx.keys, entry)
+        return {
+            initial = "unstaged",
+            whole_file = true,
+            refresh = ctx.refresh,
+            no_stage = no_stage,
+            no_stage_lines = no_stage,
+            no_revert = no_revert,
+            no_revert_lines = no_revert,
+        }
     end
     if by_line(entry) and #diff.hunks > 0 then
         local staging = diff_view_staging(ctx, entry, diff)

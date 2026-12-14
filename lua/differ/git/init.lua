@@ -309,16 +309,7 @@ end
 M.operation, M.operation_label = operation_ops.current, operation_ops.label
 M.operation_theirs = operation_ops.theirs_name
 
--- repo-relative paths of untracked files, respecting .gitignore, in git's order
----@param root string
----@return string[] paths, string|nil err
-function M.untracked(root)
-    local out, err = git({ "ls-files", "--others", "--exclude-standard", "-z" }, root)
-    if not out then
-        return {}, err
-    end
-    return rev.parse_paths(out)
-end
+M.untracked = index_ops.untracked
 
 -- untracked line counts, keyed by repo path and invalidated by the file's own
 -- mtime/size. every panel build and every refresh asks for all of them at once, and
@@ -1630,6 +1621,11 @@ function M.panel(opts)
                 -- a Staged row has nothing on disk to take; a deletion kept on disk
                 -- would take its untracked copy back in
                 if entry.y == " " then
+                    return false
+                end
+                local why = index_ops.stage_refusal(entry)
+                if why then
+                    notify(why, vim.log.levels.WARN)
                     return false
                 end
                 set_staged(root, entry, true)

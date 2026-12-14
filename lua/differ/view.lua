@@ -116,6 +116,7 @@ local armed_view = nil
 ---@field revert_label? string  -- e.g. "deletes the file"
 ---@field no_revert? string  -- why X does nothing here, in place of the default refusal
 ---@field no_revert_lines? string  -- why X on a selection does nothing here
+---@field no_stage? string  -- why s and S do nothing here, in place of the default refusal
 ---@field no_stage_lines? string  -- why s / u on a selection do nothing here
 ---@field refresh fun()
 ---@field marks? differ.model.Marks  -- HEAD<->worktree source: which lines the index holds, kept current by the source
@@ -1449,6 +1450,15 @@ function View:_can_stage_hunk()
     return self.can_stage and self.staging ~= nil and self.staging.apply ~= nil
 end
 
+---@param want_staged boolean
+function View:_refuse_stage(want_staged)
+    local why = "hunk staging isn't available here"
+    if want_staged and self.staging and self.staging.no_stage then
+        why = self.staging.no_stage
+    end
+    vim.notify("differ: " .. why, vim.log.levels.WARN)
+end
+
 ---@return boolean
 function View:_can_stage_lines()
     return self:_can_stage_hunk() and self.staging.apply_lines ~= nil
@@ -1563,7 +1573,7 @@ end
 -- repeated s walks the whole change set, accepting hunk by hunk
 function View:stage_hunk()
     if not self:_can_stage_hunk() then
-        return vim.notify("differ: hunk staging isn't available here", vim.log.levels.WARN)
+        return self:_refuse_stage(true)
     end
     local idx = self:_target_index()
     if idx and self:_hunk_state(idx) ~= "staged" then
@@ -1952,7 +1962,7 @@ end
 ---@return boolean changed, boolean refused
 function View:_toggle_all(want_staged)
     if not self:_can_stage_hunk() then
-        vim.notify("differ: hunk staging isn't available here", vim.log.levels.WARN)
+        self:_refuse_stage(want_staged)
         return false, false
     end
     local changed, refused = false, false ---@type boolean, boolean|nil
