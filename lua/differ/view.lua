@@ -32,6 +32,7 @@ local FULL_STEP_DOWN = 10
 local LEFTOVER_WIDTH = 40
 
 local set_wo = require("differ.util.win").set_local
+local on_disk = require("differ.util.fs").on_disk
 
 ---@type table<integer, differ.View> -- bufnr -> owning view, for command dispatch
 local by_buf = {}
@@ -2192,7 +2193,7 @@ function View:jump_to_file()
         return
     end
     local abs = root .. "/" .. self.model.path
-    if vim.fn.filereadable(abs) == 0 then
+    if not on_disk(abs) then
         -- e.g. a pure deletion: the new side has no file on disk to open
         vim.notify(("differ: %s is not on disk"):format(self.model.path), vim.log.levels.WARN)
         return
@@ -2267,8 +2268,10 @@ function View:_disk_pos(col, win, abs)
     local lines ---@type string[]
     if bufnr and vim.api.nvim_buf_is_loaded(bufnr) then
         lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-    else
+    elseif vim.fn.filereadable(abs) == 1 then
         lines = vim.fn.readfile(abs)
+    else
+        return nil, 0 -- unreadable: nvim opens it empty, so there's no line to carry to
     end
     local new_text = self.model.new_text --[[@as string]]
     local line, unchanged = carry(new_text, joined(lines, new_text), #lines, target)
@@ -2401,7 +2404,7 @@ function View:_edit_target()
         return nil
     end
     local abs = root .. "/" .. self.model.path
-    if vim.fn.filereadable(abs) == 0 then
+    if not on_disk(abs) then
         vim.notify(("differ: %s is not on disk"):format(self.model.path), vim.log.levels.WARN)
         return nil
     end

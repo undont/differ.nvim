@@ -287,6 +287,31 @@ describe(":Differ log (single-file history)", function()
         h:close()
     end)
 
+    it("opens the root commit with no error when the object reader can't answer", function()
+        local root = repo_with_history()
+        vim.cmd.edit(root .. "/a.lua")
+        local cat_file = require("differ.git.cat_file")
+        local read = cat_file.read
+        cat_file.read = function()
+            return false
+        end
+        _G.notifs = {}
+        local ok, err = pcall(function()
+            git_src.history({})
+            local h = History.current()
+            h:step("next")
+            h:step("next") -- v1, the root commit
+            local v = view_in_origin(h)
+            assert.are.equal("", v.model.old_text)
+            assert.are.equal(V1, v.model.new_text)
+            assert.is_nil(v.model.notice)
+            h:close()
+        end)
+        cat_file.read = read
+        assert(ok, err)
+        assert.are.same({}, _G.notifs)
+    end)
+
     it("clamps stepping at the ends of the history", function()
         local root = repo_with_history()
         vim.cmd.edit(root .. "/a.lua")
@@ -346,6 +371,45 @@ describe(":Differ log (single-file history)", function()
         assert.is_false(v1:is_open())
         assert.is_true(view_in_origin(h2):is_open())
         h2:close()
+    end)
+
+    -- history reads git's objects, so a worktree file that can't be read still has one
+    describe("on a file that can't be read", function()
+        local function locked(abs, fn)
+            vim.fn.setfperm(abs, "---------")
+            local ok, err = pcall(fn)
+            vim.fn.setfperm(abs, "rw-r--r--")
+            assert(ok, err)
+        end
+        local function assert_file_history()
+            local h = History.current()
+            assert.is_not_nil(h)
+            assert.are.equal("file", h.mode) -- not range history
+            assert.are.equal(3, #h.commits)
+            local v = view_in_origin(h)
+            assert.are.equal("a.lua", v.model.path)
+            assert.are.equal(V2, v.model.old_text)
+            assert.are.equal(V3, v.model.new_text)
+            h:close()
+        end
+
+        it("`:Differ log <file>` opens that file's history", function()
+            local root = repo_with_history()
+            vim.cmd.enew()
+            locked(root .. "/a.lua", function()
+                require("differ.command").log(root .. "/a.lua")
+            end)
+            assert_file_history()
+        end)
+
+        it("bare `:Differ log` opens the current buffer's history", function()
+            local root = repo_with_history()
+            vim.cmd.edit(root .. "/a.lua")
+            locked(root .. "/a.lua", function()
+                require("differ.command").log("")
+            end)
+            assert_file_history()
+        end)
     end)
 end)
 

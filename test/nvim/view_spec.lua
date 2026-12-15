@@ -1272,6 +1272,99 @@ describe("view jump-to-file", function()
     )
 end)
 
+describe("view de / df on a file that can't be read", function()
+    -- run `fn` with `abs` unreadable, putting its permissions back after
+    local function unreadable(abs, fn)
+        vim.fn.setfperm(abs, "---------")
+        local ok, err = pcall(fn)
+        vim.fn.setfperm(abs, "rw-r--r--")
+        assert(ok, err)
+    end
+    local function not_on_disk()
+        for _, n in ipairs(_G.notifs) do
+            if n.msg:find("is not on disk", 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+
+    it("de opens it rather than calling it not on disk", function()
+        vim.cmd("silent! only")
+        local dir = vim.fn.tempname()
+        write(dir, "f.txt", "a\nB\nc\n")
+        local v = View.new(worktree_model(dir, "f.txt", "a\nb\nc\n", "a\nB\nc\n"), {
+            layout = "stacked",
+            context = math.huge,
+            deep_diff = { enabled = true },
+        })
+        v:open()
+        vim.api.nvim_win_set_cursor(v.columns[1].winid, { 3, 0 })
+        _G.notifs = {}
+        unreadable(dir .. "/f.txt", function()
+            v:jump_to_file()
+        end)
+        local cur = vim.api.nvim_get_current_buf()
+        assert.are.equal(
+            vim.fn.resolve(dir .. "/f.txt"),
+            vim.fn.resolve(vim.api.nvim_buf_get_name(cur))
+        )
+        assert.is_true(vim.bo[cur].readonly)
+        assert.is_false(not_on_disk())
+        vim.cmd("bwipeout!")
+    end)
+
+    it("df on a staged diff opens it with no line to carry to", function()
+        vim.cmd("silent! only")
+        local dir = vim.fn.tempname()
+        write(dir, "f.txt", "a\nB\nc\n")
+        local v = View.new(
+            diff.build({
+                path = "f.txt",
+                old_rev = "HEAD",
+                new_rev = "INDEX",
+                old_text = "a\nb\nc\n",
+                new_text = "a\nB\nc\n",
+                root = dir,
+            }),
+            { layout = "stacked", context = math.huge, deep_diff = { enabled = true } }
+        )
+        v:open()
+        vim.api.nvim_win_set_cursor(v.columns[1].winid, { 3, 0 })
+        _G.notifs = {}
+        unreadable(dir .. "/f.txt", function()
+            v:edit_file()
+        end)
+        assert.is_truthy(v.edit_win)
+        local buf = vim.api.nvim_win_get_buf(v.edit_win)
+        assert.are.equal(
+            vim.fn.resolve(dir .. "/f.txt"),
+            vim.fn.resolve(vim.api.nvim_buf_get_name(buf))
+        )
+        assert.is_false(not_on_disk())
+        v:close()
+        vim.cmd("silent! bwipeout! " .. buf)
+    end)
+
+    it("de on a file deleted from disk still warns", function()
+        vim.cmd("silent! only")
+        local dir = vim.fn.tempname()
+        vim.fn.mkdir(dir, "p")
+        local v = View.new(worktree_model(dir, "gone.txt", "a\n", ""), {
+            layout = "stacked",
+            context = math.huge,
+            deep_diff = { enabled = true },
+        })
+        v:open()
+        local buf = v.columns[1].bufnr
+        _G.notifs = {}
+        v:jump_to_file()
+        assert.is_true(vim.api.nvim_buf_is_valid(buf)) -- the diff stays open
+        assert.is_true(not_on_disk())
+        v:close()
+    end)
+end)
+
 describe("view edit-in-review", function()
     it("opens the real file in a kept-alive window at the mapped line", function()
         vim.cmd("silent! only")
