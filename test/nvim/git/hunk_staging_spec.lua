@@ -407,6 +407,25 @@ describe(":Differ diff hunk staging", function()
         p:close()
     end)
 
+    it("opens on the current file when it exists but can't be read", function()
+        local root = fresh_repo()
+        write(root .. "/0.lua", "0\n")
+        write(root .. "/a.lua", "1\n2\n")
+        git(root, "add", "0.lua")
+        git(root, "commit", "-q", "-am", "two files")
+        write(root .. "/0.lua", "0x\n") -- unstaged work that sorts ahead of a.lua
+        write(root .. "/a.lua", "1x\n2\n")
+
+        vim.cmd.edit(root .. "/a.lua")
+        vim.fn.setfperm(root .. "/a.lua", "---------")
+        local ok, p, v = pcall(open_panel)
+        vim.fn.setfperm(root .. "/a.lua", "rw-r--r--")
+        assert(ok, p)
+
+        assert.are.equal("a.lua", v.model.path) -- though 0.lua sorts first in the list
+        p:close()
+    end)
+
     -- an "MM" file takes one row diffing HEAD<->worktree. the origin line is a worktree
     -- line, and the HEAD<->worktree pair's new side is the worktree, so it lands exactly
     -- rather than being read in index coordinates and snapping to a stray hunk

@@ -15,6 +15,7 @@ local set_staged, index_path = index_ops.set_staged, index_ops.index_path
 local log = require("differ.git.log")
 local watch = require("differ.git.watch")
 local text_util = require("differ.util.text")
+local fs_util = require("differ.util.fs")
 local tab_util = require("differ.util.tab")
 local open_session_tab, close_session_tab = tab_util.open_session, tab_util.close_session
 local content_ops = require("differ.git.content")
@@ -1546,7 +1547,7 @@ function M.panel(opts)
     -- repo-relative origin path; resolve symlinks so the prefix strip lines up with
     -- git's realpath toplevel (as M.history does), and only when the file is under it
     local origin_rel ---@type string|nil
-    if origin_file ~= "" and vim.fn.filereadable(origin_file) == 1 then
+    if origin_file ~= "" and fs_util.on_disk(origin_file) then
         local resolved = vim.fn.resolve(origin_file)
         if resolved:sub(1, #root + 1) == root .. "/" then
             origin_rel = resolved:sub(#root + 2)
@@ -2472,7 +2473,7 @@ function M.history(opts)
     local origin_buf = vim.fn.resolve(vim.api.nvim_buf_get_name(0))
 
     local file = opts.path and vim.fn.fnamemodify(opts.path, ":p") or vim.api.nvim_buf_get_name(0)
-    if file == "" or vim.fn.filereadable(file) == 0 then
+    if file == "" or not fs_util.on_disk(file) then
         return notify("no file to show history for", vim.log.levels.WARN)
     end
     -- resolve symlinks so the prefix strip below lines up with git's toplevel, which
