@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A file differ couldn't read (no read permission, or git failing to read it) showed as added or deleted, and line `X` compared against empty text; the view now opens on a notice naming the file and git's error, and writes that need the file refuse
+
+## [0.2.53] — 2026-12-15
+
+### Fixed
+
 - An untracked nested git repo showed as a folder with a nameless row that opened on "Empty file"; it is now one row with a git icon, opening on "Untracked git repository"
 - `s` and `S` staged an untracked nested git repo as a bare gitlink, and `X` failed with a "discard failed" error; they now refuse it and act on the rest of a selection
 
