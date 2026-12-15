@@ -452,7 +452,8 @@ function M.resolve(source, root)
 end
 
 -- build a DiffModel for one changed file under an already-resolved source.
--- renames read the old side from `previous_path`; an absent side reads as empty.
+-- renames read the old side from `previous_path`; an absent side reads as empty, and a
+-- side that fails to read builds an empty model whose notice says why.
 -- `head` (the current branch) rides along for the synthetic buffer's statusline.
 -- an index side reads `index_sha` when given: a listing's blob, so display only
 ---@param source differ.git.Source -- resolved (no merge_base refs)
@@ -464,10 +465,8 @@ function M.model(source, root, file, head)
     local old_path = file.previous_path or file.path
     ---@param ref differ.git.Ref
     ---@param path string
-    ---@return string
+    ---@return string text, string|nil err
     local function side(ref, path)
-        -- absent and failed both read as nil, so a failed side shows as an add or delete:
-        -- the listing's own read reports a broken repo
         if ref.kind == "index" and file.index_sha then
             local blob = content_ops.blob(root, file.index_sha)
             if not blob then
@@ -475,17 +474,29 @@ function M.model(source, root, file, head)
             end
             return blob.text
         end
-        return M.read(ref, root, path) or ""
+        local text, err = M.read(ref, root, path)
+        if err then
+            return "", err
+        end
+        return text or ""
     end
-    return require("differ.model.diff").build({
+    local old_text, old_err = side(source.old, old_path)
+    local new_text, new_err = side(source.new, file.path)
+    local err = old_err or new_err
+    if err then
+        old_text, new_text = "", ""
+    end
+    local model = require("differ.model.diff").build({
         path = file.path,
         old_rev = source.old.label,
         new_rev = source.new.label,
-        old_text = side(source.old, old_path),
-        new_text = side(source.new, file.path),
+        old_text = old_text,
+        new_text = new_text,
         head = head,
         root = root,
     })
+    model.notice = err
+    return model
 end
 
 -- the full commit message (subject + body) for `sha`, for the history details
@@ -1898,7 +1909,7 @@ function M.panel(opts)
         end
         local file = { path = entry.path, status = entry.status, previous_path = prev }
         local model = M.model({ old = INDEX, new = WORKTREE }, root, file, reads.branch)
-        if #model.hunks == 0 and not model.binary then
+        if #model.hunks == 0 and not model.binary and not model.notice then
             model.notice = empty_notice(root, entry, model, {}) or "No local content change"
         end
         local staging = staging_ops.for_local(entry, model, function()
@@ -1956,14 +1967,14 @@ function M.panel(opts)
         end
         local model = model_for(entry, branch)
         local staged_only = false
-        if #model.hunks == 0 and not model.binary then
+        if #model.hunks == 0 and not model.binary and not model.notice then
             local staged = staged_model(entry, branch)
             if staged then
                 model = staged
                 staged_only = true
             end
         end
-        if #model.hunks == 0 and not model.binary then
+        if #model.hunks == 0 and not model.binary and not model.notice then
             -- a real change with no lines to show (a mode change, a rename, a final
             -- newline, an empty new file) opens on a notice, like a binary file does;
             -- a stale entry has no notice and tells the caller to re-source
@@ -2486,14 +2497,16 @@ function M.history(opts)
     end
     local branch = head_branch(root)
 
-    -- a commit's diff is the patch it introduced: the file at <commit> vs its
-    -- parent. the root commit's parent (<sha>^) doesn't resolve, so M.read returns
-    -- nil -> empty old side -> a pure add, which is correct for the introducing commit
+    -- a commit's diff is the patch it introduced: the file at <commit> vs its parent
     ---@param commit differ.git.Commit
-    ---@return differ.DiffModel
+    ---@return differ.DiffModel|nil model, string|nil err
     local function model_for(commit)
+        local parent, parent_err = parent_or_empty(root, commit.sha)
+        if not parent then
+            return nil, parent_err
+        end
         local source = {
-            old = { kind = "rev", rev = commit.short .. "^", label = commit.short .. "^" },
+            old = parent,
             new = { kind = "rev", rev = commit.sha, label = commit.short },
         }
         return M.model(source, root, { path = relpath }, branch)
@@ -2517,7 +2530,11 @@ function M.history(opts)
             return M.commit_message(root, commit.sha)
         end,
         on_select = function(commit)
-            local model = model_for(commit)
+            local model, parent_err = model_for(commit)
+            if not model then
+                local lead = ("couldn't read %s's parent"):format(commit.short)
+                return notify(exec.with_stderr(lead, parent_err), vim.log.levels.ERROR)
+            end
             if view and view:is_open() then
                 view:set_source(model)
             else

@@ -868,7 +868,11 @@ local function for_local(ctx, entry, model, reopen)
             entry,
             staging,
             function()
-                return read(INDEX, ctx.root, index_path(entry)) or ""
+                local text, err = read(INDEX, ctx.root, index_path(entry))
+                if err then
+                    return nil, err
+                end
+                return text or ""
             end,
             reopen,
             function()

@@ -287,6 +287,31 @@ describe(":Differ log (single-file history)", function()
         h:close()
     end)
 
+    it("opens the root commit with no error when the object reader can't answer", function()
+        local root = repo_with_history()
+        vim.cmd.edit(root .. "/a.lua")
+        local cat_file = require("differ.git.cat_file")
+        local read = cat_file.read
+        cat_file.read = function()
+            return false
+        end
+        _G.notifs = {}
+        local ok, err = pcall(function()
+            git_src.history({})
+            local h = History.current()
+            h:step("next")
+            h:step("next") -- v1, the root commit
+            local v = view_in_origin(h)
+            assert.are.equal("", v.model.old_text)
+            assert.are.equal(V1, v.model.new_text)
+            assert.is_nil(v.model.notice)
+            h:close()
+        end)
+        cat_file.read = read
+        assert(ok, err)
+        assert.are.same({}, _G.notifs)
+    end)
+
     it("clamps stepping at the ends of the history", function()
         local root = repo_with_history()
         vim.cmd.edit(root .. "/a.lua")

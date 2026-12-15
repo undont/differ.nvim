@@ -193,13 +193,28 @@ local function unreadable(abs)
     if fd then
         fd:close()
     end
-    return open_err or ("couldn't read " .. abs)
+    return open_err or ""
+end
+
+-- a failed read's error, led by the side and path it failed on
+---@param ref differ.git.Ref
+---@param relpath string
+---@param err string
+---@return string
+local function read_failed(ref, relpath, err)
+    local where = "at " .. ref.label
+    if ref.kind == "index" then
+        where = "from the index"
+    elseif ref.kind == "worktree" then
+        where = "in the worktree"
+    end
+    return exec.with_stderr(("couldn't read %s %s"):format(relpath, where), err)
 end
 
 -- read a side's content for `relpath` (repo-root-relative): the content (possibly ""),
--- nil when the file is absent on that side (added/deleted), or nil and the error when
--- the read failed. the worktree side reads through the clean filter (as_staged) so it
--- lands in the same domain as the index/rev sides
+-- nil when the file is absent on that side (added/deleted), or nil and the error, naming
+-- the side and path, when the read failed. the worktree side reads through the clean
+-- filter (as_staged) so it lands in the same domain as the index/rev sides
 ---@param ref differ.git.Ref
 ---@param root string
 ---@param relpath string
@@ -209,7 +224,11 @@ function M.read(ref, root, relpath)
         local abs = root .. "/" .. relpath
         local data = M.read_file(abs)
         if not data then
-            return nil, unreadable(abs)
+            local err = unreadable(abs)
+            if not err then
+                return nil
+            end
+            return nil, read_failed(ref, relpath, err)
         end
         return as_staged(root, relpath, data)
     end
@@ -232,7 +251,7 @@ function M.read(ref, root, relpath)
     if held == false then
         return nil
     end
-    return nil, err or show_err or ""
+    return nil, read_failed(ref, relpath, err or show_err or "")
 end
 
 -- the entry's `diff --raw` line under `args`'s pair, or nil when the pair no longer
@@ -371,13 +390,11 @@ function M.three_models(root, entry, shown, index)
         local err
         head, err = M.read(HEAD, root, head_path)
         if err then
-            local lead = ("couldn't read %s at HEAD"):format(head_path)
-            return nil, nil, nil, nil, exec.with_stderr(lead, err)
+            return nil, nil, nil, nil, err
         end
         work, err = M.read(WORKTREE, root, entry.path)
         if err then
-            local lead = ("couldn't read %s in the worktree"):format(entry.path)
-            return nil, nil, nil, nil, exec.with_stderr(lead, err)
+            return nil, nil, nil, nil, err
         end
         head, work = head or "", work or ""
     end

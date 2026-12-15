@@ -116,7 +116,7 @@ end
 ---@param ctx differ.git.StagingCtx
 ---@param entry differ.FileEntry
 ---@param staging differ.view.Staging
----@param base fun(): string  -- the view's old side, read now
+---@param base fun(): string|nil, string|nil  -- the view's old side, read now; nil and why on a failed read
 ---@param reread fun()         -- re-sources the view
 ---@param written? fun()       -- runs once the file is patched
 local function file_lines(ctx, entry, staging, base, reread, written)
@@ -125,9 +125,18 @@ local function file_lines(ctx, entry, staging, base, reread, written)
     ---@param selection differ.model.Selection
     ---@return differ.DiffModel|nil reverted, boolean|nil refused
     local function reverted_text(model, selection)
-        -- absent and failed both read as nil, which the check below compares as empty
-        local work = read(WORKTREE, ctx.root, entry.path) or ""
-        if base() ~= model.old_text or work ~= model.new_text then
+        local old, old_err = base()
+        if not old then
+            unreadable(entry, old_err)
+            return nil, true
+        end
+        local work, work_err = read(WORKTREE, ctx.root, entry.path)
+        if work_err then
+            unreadable(entry, work_err)
+            return nil, true
+        end
+        work = work or ""
+        if old ~= model.old_text or work ~= model.new_text then
             notify("the file changed since the diff was drawn: re-reading", vim.log.levels.WARN)
             vim.schedule(reread)
             return nil, true

@@ -347,10 +347,14 @@ end
 ---@return differ.DiffModel|nil head_index
 ---@return differ.DiffModel|nil index_work
 ---@return string|nil mode
+---@return string|nil err
 local function untracked_models(source)
     local ctx, entry = source.ctx, source.entry
     local mode = added_mode(ctx.root, entry.path)
-    local work = content_ops.read(content_ops.WORKTREE, ctx.root, entry.path)
+    local work, err = content_ops.read(content_ops.WORKTREE, ctx.root, entry.path)
+    if err then
+        return nil, nil, nil, nil, err
+    end
     if not (mode and work) then
         return nil
     end

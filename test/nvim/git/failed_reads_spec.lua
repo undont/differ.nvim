@@ -558,9 +558,10 @@ end)
 describe("ops on a side that can't be read", function()
     local twelve = helpers.twelve
 
-    -- run `fn` with a.lua unreadable on disk, putting its permissions back after
-    local function unreadable_file(root, fn)
-        local abs = root .. "/a.lua"
+    -- run `fn` with `path` (a.lua by default) unreadable on disk, putting its
+    -- permissions back after
+    local function unreadable_file(root, fn, path)
+        local abs = root .. "/" .. (path or "a.lua")
         vim.fn.setfperm(abs, "---------")
         local ok, err = pcall(fn)
         vim.fn.setfperm(abs, "rw-r--r--")
@@ -573,8 +574,8 @@ describe("ops on a side that can't be read", function()
         vim.api.nvim_win_set_cursor(col.winid, { helpers.hunk_line(v, n), 0 })
     end
 
-    local function refused_on_worktree(last)
-        local lead = "differ: couldn't read a.lua in the worktree: "
+    local function refused_on_worktree(last, path)
+        local lead = ("differ: couldn't read %s in the worktree: "):format(path or "a.lua")
         assert.are.equal(lead, last.msg:sub(1, #lead))
         assert.are.equal(vim.log.levels.ERROR, last.level)
     end
@@ -673,5 +674,138 @@ describe("ops on a side that can't be read", function()
         assert.are.equal(twelve({ "1x" }), helpers.indexed(root, "a.lua"))
         assert.are.equal("INDEX", rev_after)
         assert.are.equal(opened, staging_after)
+    end)
+
+    it("opens a file it can't read on a notice naming the side, not as an add", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        local model
+        unreadable_file(root, function()
+            model = git_src.model(
+                { old = content.HEAD, new = content.WORKTREE },
+                root,
+                { path = "a.lua" }
+            )
+        end)
+        assert.are.equal(0, #model.hunks)
+        assert.are.equal("", model.old_text)
+        local lead = "couldn't read a.lua in the worktree: "
+        assert.are.equal(lead, model.notice:sub(1, #lead))
+    end)
+
+    it("names HEAD in the notice when the root moved away", function()
+        local root = fresh_repo()
+        local model
+        moved_away(root, function()
+            model = git_src.model(
+                { old = content.HEAD, new = content.INDEX },
+                root,
+                { path = "a.lua" }
+            )
+        end)
+        assert.are.equal(0, #model.hunks)
+        local lead = "couldn't read a.lua at HEAD: "
+        assert.are.equal(lead, model.notice:sub(1, #lead))
+    end)
+
+    it("keeps the notice when the panel opens a file it can't read", function()
+        local root = fresh_repo()
+        write(root .. "/a.lua", "local x = 2\nreturn x\n")
+        vim.cmd.edit(root .. "/a.lua")
+        local p, v
+        unreadable_file(root, function()
+            p, v = helpers.open_panel()
+        end)
+        local notice, path = v.model.notice, v.model.path
+        p:close()
+        assert.are.equal("a.lua", path)
+        local lead = "couldn't read a.lua in the worktree: "
+        assert.are.equal(lead, (notice or ""):sub(1, #lead))
+    end)
+
+    it("refuses X on lines in the local view, naming the worktree", function()
+        local root = helpers.staged_then(twelve({ "1x", [12] = "12x" }))
+        local p, v = helpers.open_panel()
+        v:toggle_local()
+        on_hunk(v, 1)
+        _G.notifs = {}
+        unreadable_file(root, function()
+            helpers.confirming(1, function()
+                v:revert_lines()
+            end)
+        end)
+        local last = _G.notifs[#_G.notifs]
+        local rev_after = v.model.old_rev
+        p:close()
+        refused_on_worktree(last)
+        assert.are.equal(twelve({ "1x" }), helpers.indexed(root, "a.lua"))
+        assert.are.equal(twelve({ "1x", [12] = "12x" }), helpers.worktree(root, "a.lua"))
+        assert.are.equal("INDEX", rev_after)
+    end)
+
+    it("refuses X on lines in the local view when the index can't be read", function()
+        local root = helpers.staged_then(twelve({ "1x", [12] = "12x" }))
+        local p, v = helpers.open_panel()
+        v:toggle_local()
+        on_hunk(v, 1)
+        _G.notifs = {}
+        local index = root .. "/.git/index"
+        vim.fn.setfperm(index, "---------")
+        local ok, err = pcall(helpers.confirming, 1, function()
+            v:revert_lines()
+        end)
+        vim.fn.setfperm(index, "rw-r--r--")
+        assert(ok, err)
+        local last = _G.notifs[#_G.notifs]
+        p:close()
+        local lead = "differ: couldn't read a.lua from the index: "
+        assert.are.equal(lead, last.msg:sub(1, #lead))
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+        assert.are.equal(twelve({ "1x", [12] = "12x" }), helpers.worktree(root, "a.lua"))
+    end)
+
+    it("refuses s and X on an untracked file it can't read, naming the worktree", function()
+        local root = fresh_repo()
+        write(root .. "/b.txt", "one\ntwo\n")
+        vim.cmd.edit(root .. "/b.txt")
+        local p, v = helpers.open_panel()
+        assert.are.equal("b.txt", v.model.path)
+        on_hunk(v, 1)
+        local said = {}
+        unreadable_file(root, function()
+            _G.notifs = {}
+            v:stage_lines()
+            said[1] = _G.notifs[#_G.notifs]
+            _G.notifs = {}
+            helpers.confirming(1, function()
+                v:revert_lines()
+            end)
+            said[2] = _G.notifs[#_G.notifs]
+        end, "b.txt")
+        p:close()
+        refused_on_worktree(said[1], "b.txt")
+        refused_on_worktree(said[2], "b.txt")
+        assert.are.equal("", git(root, "ls-files", "b.txt"))
+        assert.are.equal("one\ntwo\n", helpers.worktree(root, "b.txt"))
+    end)
+end)
+
+describe("merge model", function()
+    it("reports a conflicted file it can't read", function()
+        local root = fresh_repo()
+        git(root, "checkout", "-q", "-b", "other")
+        write(root .. "/a.lua", "theirs\n")
+        git(root, "commit", "-q", "-am", "theirs")
+        git(root, "checkout", "-q", "-")
+        write(root .. "/a.lua", "ours\n")
+        git(root, "commit", "-q", "-am", "ours")
+        vim.system({ "git", "merge", "-q", "other" }, { cwd = root }):wait()
+        local abs = root .. "/a.lua"
+        vim.fn.setfperm(abs, "---------")
+        local model, err = require("differ.merge.model").build(root, "a.lua", nil)
+        vim.fn.setfperm(abs, "rw-r--r--")
+        assert.is_nil(model)
+        local lead = "couldn't read a.lua in the worktree: "
+        assert.are.equal(lead, (err or ""):sub(1, #lead))
     end)
 end)
