@@ -346,8 +346,9 @@ local function index_blob(root, relpath)
 end
 
 -- a row's three diffs and the index blob they read, or nil when a side can't be read
--- (an absent HEAD or worktree side reads as empty). HEAD (at a rename's old path) and
--- the worktree come from `shown` when given, the index from `index` when given
+-- (an absent HEAD or worktree side reads as empty), with `err` naming a HEAD or
+-- worktree side that failed. HEAD (at a rename's old path) and the worktree come from
+-- `shown` when given, the index from `index` when given
 ---@param root string
 ---@param entry differ.FileEntry
 ---@param shown differ.DiffModel|nil -- the row's HEAD<->worktree model, read in this action
@@ -356,6 +357,7 @@ end
 ---@return differ.DiffModel|nil head_index
 ---@return differ.DiffModel|nil index_work
 ---@return differ.git.Blob|nil index
+---@return string|nil err
 function M.three_models(root, entry, shown, index)
     index = index or index_blob(root, index_path(entry))
     if not index then
@@ -365,14 +367,17 @@ function M.three_models(root, entry, shown, index)
     if shown then
         head, work = shown.old_text, shown.new_text
     else
+        local head_path = entry.previous_path or entry.path
         local err
-        head, err = M.read(HEAD, root, entry.previous_path or entry.path)
+        head, err = M.read(HEAD, root, head_path)
         if err then
-            return nil
+            local lead = ("couldn't read %s at HEAD"):format(head_path)
+            return nil, nil, nil, nil, exec.with_stderr(lead, err)
         end
         work, err = M.read(WORKTREE, root, entry.path)
         if err then
-            return nil
+            local lead = ("couldn't read %s in the worktree"):format(entry.path)
+            return nil, nil, nil, nil, exec.with_stderr(lead, err)
         end
         head, work = head or "", work or ""
     end

@@ -72,11 +72,13 @@ local function put_index(ctx, entry, text, mode)
     return true, sha
 end
 
--- an op built on a failed index read would write the file's index from nothing
+-- an op built on a failed read would write the file's index or worktree from nothing.
+-- `err` names a HEAD or worktree side that failed; without one the index did
 ---@param entry differ.FileEntry
+---@param err string|nil
 ---@return false
-local function index_unreadable(entry)
-    notify(("couldn't read %s from the index"):format(entry.path), vim.log.levels.WARN)
+local function unreadable(entry, err)
+    notify(err or ("couldn't read %s from the index"):format(entry.path), vim.log.levels.ERROR)
     return false
 end
 
@@ -185,7 +187,7 @@ return {
     FILE_CHANGED = FILE_CHANGED,
     REVERT_ENDING = REVERT_ENDING,
     put_index = put_index,
-    index_unreadable = index_unreadable,
+    unreadable = unreadable,
     revert_worktree = revert_worktree,
     file_lines = file_lines,
 }

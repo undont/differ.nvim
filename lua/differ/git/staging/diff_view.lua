@@ -12,7 +12,7 @@ local three_models, three_diffs = content_ops.three_models, content_ops.three_di
 local index_ops = require("differ.git.index")
 local write = require("differ.git.staging.write")
 local edits, MOVES_OTHERS = write.edits, write.MOVES_OTHERS
-local put_index, index_unreadable = write.put_index, write.index_unreadable
+local put_index, unreadable = write.put_index, write.unreadable
 local revert_worktree = write.revert_worktree
 local selected = require("differ.git.staging.selection")
 local whole_file = require("differ.git.staging.whole_file")
@@ -43,7 +43,8 @@ local function side_mode(ctx, entry, staged)
 end
 
 -- whether U drops staged content neither HEAD nor the worktree holds, read from git
--- now: a confirm never trusts the listing a drawn row came from
+-- now: a confirm never trusts the listing a drawn row came from. a side it can't read
+-- counts as dropped
 ---@param ctx differ.git.StagingCtx
 ---@param entry differ.FileEntry
 ---@param shown? differ.DiffModel -- the row's HEAD<->worktree model, read in this action
@@ -54,7 +55,7 @@ local function hides_staged(ctx, entry, shown)
     end
     local head_work, head_index, index_work = three_models(ctx.root, entry, shown)
     if not (head_work and head_index and index_work) then
-        return false
+        return true
     end
     local _, hidden = require("differ.model.stage").marks_of(head_work, head_index, index_work)
     return hidden == true
@@ -357,7 +358,8 @@ local function untracked_models(source)
     return head_work, head_index, index_work, mode
 end
 
--- an op's three diffs, nil when the index has no entry to read. one listing gives
+-- an op's three diffs, nil when the index has no entry to read or a side can't be read
+-- (`err` naming a HEAD or worktree side that failed). one listing gives
 -- the index blob's id and the mode a write takes; the blob's bytes are read only when
 -- the id isn't the one last read or written
 ---@param source differ.git.HeadWorkSource
@@ -365,6 +367,7 @@ end
 ---@return differ.DiffModel|nil head_index
 ---@return differ.DiffModel|nil index_work
 ---@return string|nil mode  -- the mode entry.path holds
+---@return string|nil err
 local function op_models(source)
     local ctx, entry = source.ctx, source.entry
     local sha, mode = index_ops.index_entry(ctx.root, index_ops.index_path(entry), entry.path)
@@ -382,8 +385,8 @@ local function op_models(source)
         return nil
     end
     source.index = index
-    local head_work, head_index, index_work = three_models(ctx.root, entry, nil, index)
-    return head_work, head_index, index_work, mode
+    local head_work, head_index, index_work, _, err = three_models(ctx.root, entry, nil, index)
+    return head_work, head_index, index_work, mode, err
 end
 
 -- put_index, keeping the blob written as the one the next op's listing is checked against
@@ -415,9 +418,9 @@ local function apply(source, model, hunk, reverse)
     if not hunk then
         return false
     end
-    local head_work, head_index, index_work, mode = op_models(source)
+    local head_work, head_index, index_work, mode, err = op_models(source)
     if not (head_work and head_index and index_work) then
-        return index_unreadable(entry)
+        return unreadable(entry, err)
     end
     if not drawn_current(ctx, model, head_work) then
         return false
@@ -472,9 +475,9 @@ end
 ---@return boolean, boolean?
 local function apply_lines(source, model, selection, reverse)
     local ctx, entry = source.ctx, source.entry
-    local head_work, head_index, index_work, mode = op_models(source)
+    local head_work, head_index, index_work, mode, err = op_models(source)
     if not (head_work and head_index and index_work) then
-        return index_unreadable(entry)
+        return unreadable(entry, err)
     end
     if not drawn_current(ctx, model, head_work) then
         return false
@@ -573,9 +576,9 @@ end
 ---@return boolean
 local function refuses_revert(source, model, idx)
     local ctx, entry = source.ctx, source.entry
-    local head_work, head_index, index_work = op_models(source)
+    local head_work, head_index, index_work, _, err = op_models(source)
     if not (head_work and head_index and index_work) then
-        index_unreadable(entry)
+        unreadable(entry, err)
         return true
     end
     if not drawn_current(ctx, model, head_work) then
@@ -597,9 +600,9 @@ end
 ---@return boolean
 local function revert(source, model, idx)
     local ctx, entry = source.ctx, source.entry
-    local head_work, head_index, index_work, mode = op_models(source)
+    local head_work, head_index, index_work, mode, err = op_models(source)
     if not (head_work and head_index and index_work) then
-        return index_unreadable(entry)
+        return unreadable(entry, err)
     end
     if not drawn_current(ctx, model, head_work) then
         return false
@@ -632,9 +635,9 @@ end
 ---@return boolean
 local function refuses_revert_lines(source, model, selection)
     local ctx, entry = source.ctx, source.entry
-    local head_work, head_index, index_work = op_models(source)
+    local head_work, head_index, index_work, _, err = op_models(source)
     if not (head_work and head_index and index_work) then
-        index_unreadable(entry)
+        unreadable(entry, err)
         return true
     end
     if not drawn_current(ctx, model, head_work) then
@@ -656,9 +659,9 @@ end
 ---@return boolean, boolean?, differ.DiffModel?
 local function revert_lines(source, model, selection)
     local ctx, entry = source.ctx, source.entry
-    local head_work, head_index, index_work, mode = op_models(source)
+    local head_work, head_index, index_work, mode, err = op_models(source)
     if not (head_work and head_index and index_work) then
-        return index_unreadable(entry)
+        return unreadable(entry, err)
     end
     if not drawn_current(ctx, model, head_work) then
         return false
@@ -702,9 +705,9 @@ end
 ---@return boolean, boolean?
 local function set_all(source, model, staged)
     local ctx, entry = source.ctx, source.entry
-    local head_work, head_index, _, held = op_models(source)
+    local head_work, head_index, _, held, read_err = op_models(source)
     if not (head_work and head_index) then
-        return index_unreadable(entry), true
+        return unreadable(entry, read_err), true
     end
     if not drawn_current(ctx, model, head_work) then
         return false, true

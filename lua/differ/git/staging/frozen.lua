@@ -15,7 +15,7 @@ local three_models, three_diffs = content_ops.three_models, content_ops.three_di
 local INDEX = content_ops.INDEX
 local write = require("differ.git.staging.write")
 local gitmod, put_index, MOVES_OTHERS = write.gitmod, write.put_index, write.MOVES_OTHERS
-local index_unreadable, revert_worktree = write.index_unreadable, write.revert_worktree
+local unreadable, revert_worktree = write.unreadable, write.revert_worktree
 local file_lines, edits, REVERT_ENDING = write.file_lines, write.edits, write.REVERT_ENDING
 local FILE_CHANGED = write.FILE_CHANGED
 local whole_file = require("differ.git.staging.whole_file")
@@ -515,13 +515,14 @@ local function for_index(ctx, entry, model, preview)
     local whole = entry.x == "D" or entry.x == "T" or gone or symlink_add(entry)
     if #model.hunks > 0 and not whole then
         -- the file against the index this view opened on: s and u move the index
-        -- since, never the file
+        -- since, never the file. nil when a side can't be read, `err` naming a HEAD or
+        -- worktree side that failed
         ---@param m differ.DiffModel
-        ---@return differ.Hunk[]|nil drift, string|nil work
+        ---@return differ.Hunk[]|nil drift, string|nil work, string|nil err
         local function drift_of(m)
-            local head_work = three_models(ctx.root, entry)
+            local head_work, _, _, _, err = three_models(ctx.root, entry)
             if not head_work then
-                return nil
+                return nil, nil, err
             end
             local drift = require("differ.model.diff").build({
                 path = entry.path,
@@ -539,9 +540,9 @@ local function for_index(ctx, entry, model, preview)
         ---@param reverted differ.DiffModel
         ---@return string|nil
         local function file_patch(m, reverted)
-            local drift, work = drift_of(m)
+            local drift, work, err = drift_of(m)
             if not (drift and work) then
-                index_unreadable(entry)
+                unreadable(entry, err)
                 return nil
             end
             local blocks = require("differ.model.diff").build({
@@ -574,7 +575,8 @@ local function for_index(ctx, entry, model, preview)
             ctx.retarget(false)
         end, file_patch)
         local state = require("differ.model.marks").state
-        -- a staged hunk whose index lines the file doesn't hold goes with u
+        -- a staged hunk whose index lines the file doesn't hold goes with u. a side
+        -- it can't read counts as not held
         staging.unheld = function(m, idx)
             -- an add is one hunk against an empty HEAD: u empties it, and the entry
             -- leaves the index with a mode the file may not have
@@ -583,7 +585,7 @@ local function for_index(ctx, entry, model, preview)
             end
             local drift, work = drift_of(m)
             if not (drift and work) then
-                return false
+                return true
             end
             for i, h in ipairs(m.hunks) do
                 local wanted = idx == nil or i == idx
@@ -597,14 +599,15 @@ local function for_index(ctx, entry, model, preview)
             end
             return false
         end
-        -- whether u on `selection` takes out a staged index line the file has changed
+        -- whether u on `selection` takes out a staged index line the file has changed.
+        -- nil when a side can't be read, `err` naming a HEAD or worktree side that failed
         ---@param m differ.DiffModel
         ---@param selection differ.model.Selection
-        ---@return boolean
+        ---@return boolean|nil drops, string|nil err
         local function drops_unheld(m, selection)
-            local drift = drift_of(m)
+            local drift, _, err = drift_of(m)
             if not drift then
-                return false
+                return nil, err
             end
             for _, h in ipairs(m.hunks) do
                 if state(staging.marks, h) == "staged" then
@@ -618,7 +621,14 @@ local function for_index(ctx, entry, model, preview)
             return false
         end
         staging.apply_lines = function(m, selection, reverse)
-            if reverse and drops_unheld(m, selection) then
+            if not reverse then
+                return apply_lines(m, selection, reverse)
+            end
+            local drops, err = drops_unheld(m, selection)
+            if drops == nil then
+                return unreadable(entry, err)
+            end
+            if drops then
                 notify(select_refusal(ctx.keys, "unheld", "unstage"), vim.log.levels.WARN)
                 return false, true
             end
@@ -626,9 +636,9 @@ local function for_index(ctx, entry, model, preview)
         end
         staging.revert = function(m, idx)
             local h = m.hunks[idx]
-            local drift, work = drift_of(m)
+            local drift, work, err = drift_of(m)
             if not (drift and work) then
-                return index_unreadable(entry)
+                return unreadable(entry, err)
             end
             local function reopen()
                 ctx.retarget(false)
@@ -682,14 +692,15 @@ end
 -- rewrote go back where the staged block they sit in maps line for line; otherwise the
 -- whole block does, and `scope` names the index lines it reaches. the hunk's lines are
 -- the index's at open, moved by whatever s has staged since. no text, and why, when
--- the index can't be read or has changed outside differ
+-- a side can't be read (`err` naming a HEAD or worktree side that failed) or the index
+-- has changed outside differ
 ---@param ctx differ.git.StagingCtx
 ---@param entry differ.FileEntry
 ---@param model differ.DiffModel  -- index<->worktree, as the view opened on it
 ---@param staging differ.view.Staging
 ---@param idx integer
 ---@param index? differ.git.Blob  -- the index blob, identified in this op
----@return string|nil text, string|nil scope, "unreadable"|"changed"|nil why
+---@return string|nil text, string|nil scope, "unreadable"|"changed"|nil why, string|nil err
 local function drop_index(ctx, entry, model, staging, idx, index)
     local marks = require("differ.model.marks")
     local stage = require("differ.model.stage")
@@ -701,9 +712,9 @@ local function drop_index(ctx, entry, model, staging, idx, index)
             moved[#moved + 1] = h
         end
     end
-    local _, head_index = three_models(ctx.root, entry, nil, index)
+    local _, head_index, _, _, err = three_models(ctx.root, entry, nil, index)
     if not head_index then
-        return nil, nil, "unreadable"
+        return nil, nil, "unreadable", err
     end
     if head_index.new_text ~= splice(model, applied) then
         return nil, nil, "changed"
@@ -759,11 +770,11 @@ local function drop_hidden(ctx, entry, model, staging, idx, reopen)
         index = content_ops.blob(ctx.root, sha)
     end
     if not index then
-        return index_unreadable(entry)
+        return unreadable(entry)
     end
-    local text, _, why = drop_index(ctx, entry, model, staging, idx, index)
+    local text, _, why, err = drop_index(ctx, entry, model, staging, idx, index)
     if why == "unreadable" then
-        return index_unreadable(entry)
+        return unreadable(entry, err)
     end
     if not text then
         notify("the index changed outside differ: re-reading", vim.log.levels.WARN)

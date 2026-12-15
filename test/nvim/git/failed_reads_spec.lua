@@ -554,3 +554,124 @@ describe("content.read", function()
         assert.is_nil(head_work)
     end)
 end)
+
+describe("ops on a side that can't be read", function()
+    local twelve = helpers.twelve
+
+    -- run `fn` with a.lua unreadable on disk, putting its permissions back after
+    local function unreadable_file(root, fn)
+        local abs = root .. "/a.lua"
+        vim.fn.setfperm(abs, "---------")
+        local ok, err = pcall(fn)
+        vim.fn.setfperm(abs, "rw-r--r--")
+        assert(ok, err)
+    end
+
+    local function on_hunk(v, n)
+        local col = v.columns[#v.columns]
+        vim.api.nvim_set_current_win(col.winid)
+        vim.api.nvim_win_set_cursor(col.winid, { helpers.hunk_line(v, n), 0 })
+    end
+
+    local function refused_on_worktree(last)
+        local lead = "differ: couldn't read a.lua in the worktree: "
+        assert.are.equal(lead, last.msg:sub(1, #lead))
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+    end
+
+    it("refuses s in HEAD<->worktree, naming the worktree", function()
+        local root = helpers.partly_staged_repo()
+        local p, v = helpers.open_panel()
+        on_hunk(v, 3) -- 12x, the unstaged one
+        _G.notifs = {}
+        unreadable_file(root, function()
+            v:stage_hunk()
+        end)
+        local last = _G.notifs[#_G.notifs]
+        local shown = helpers.view_in_origin(p)
+        p:close()
+        refused_on_worktree(last)
+        assert.are.equal(twelve({ "1x", [6] = "6x" }), helpers.indexed(root, "a.lua"))
+        assert.are.equal("WORKTREE", shown.model.new_rev)
+    end)
+
+    it("counts U as dropping staged content when a side can't be read", function()
+        local root = helpers.partly_staged_repo()
+        local hides_staged = require("differ.git.staging.diff_view").hides_staged
+        local ctx = { root = root }
+        local entry = entry_for(root, "a.lua")
+        assert.is_false(hides_staged(ctx, entry))
+        unreadable_file(root, function()
+            assert.is_true(hides_staged(ctx, entry))
+        end)
+    end)
+
+    it("refuses X in the commit preview, writing nothing", function()
+        local root = helpers.staged_then(twelve({ "1x", [12] = "12x" }))
+        local p = helpers.open_panel()
+        p.extra_keymaps[1].fn()
+        local v = helpers.view_in_origin(p)
+        on_hunk(v, 1)
+        local opened = v.staging
+        _G.notifs = {}
+        unreadable_file(root, function()
+            helpers.confirming(1, function()
+                v:revert_hunk()
+            end)
+        end)
+        local last = _G.notifs[#_G.notifs]
+        local rev_after, staging_after = v.model.new_rev, v.staging
+        p:close()
+        refused_on_worktree(last)
+        assert.are.equal(twelve({ "1x" }), helpers.indexed(root, "a.lua"))
+        assert.are.equal(twelve({ "1x", [12] = "12x" }), helpers.worktree(root, "a.lua"))
+        assert.are.equal("INDEX", rev_after)
+        assert.are.equal(opened, staging_after)
+    end)
+
+    it("refuses u on lines in the commit preview, and counts the hunk as unheld", function()
+        local root = helpers.staged_then(twelve({ "1x", [12] = "12x" }))
+        local p = helpers.open_panel()
+        p.extra_keymaps[1].fn()
+        local v = helpers.view_in_origin(p)
+        local selection = require("differ.model.stage").hunk_selection(v.model.hunks[1])
+        assert.is_false(v.staging.unheld(v.model, 1))
+        _G.notifs = {}
+        local ok, unheld
+        unreadable_file(root, function()
+            unheld = v.staging.unheld(v.model, 1)
+            ok = v.staging.apply_lines(v.model, selection, true)
+        end)
+        local last = _G.notifs[#_G.notifs]
+        local rev_after = v.model.new_rev
+        p:close()
+        assert.is_true(unheld)
+        assert.is_false(ok)
+        refused_on_worktree(last)
+        assert.are.equal(twelve({ "1x" }), helpers.indexed(root, "a.lua"))
+        assert.are.equal("INDEX", rev_after)
+    end)
+
+    -- 1x staged and then put back to 1 in the worktree: the local hunk undoing it is `!`
+    it("refuses u on a ! hunk in the local view, writing nothing", function()
+        local root = helpers.staged_then(twelve({ [12] = "12x" }))
+        local p, v = helpers.open_panel()
+        v:toggle_local()
+        on_hunk(v, 1)
+        assert.are.same({ 1 }, v.staging.hidden_in)
+        local opened = v.staging
+        _G.notifs = {}
+        unreadable_file(root, function()
+            helpers.confirming(1, function()
+                v:unstage_hunk()
+            end)
+        end)
+        local last = _G.notifs[#_G.notifs]
+        local rev_after, staging_after = v.model.old_rev, v.staging
+        p:close()
+        refused_on_worktree(last)
+        assert.are.equal(twelve({ "1x" }), helpers.indexed(root, "a.lua"))
+        assert.are.equal("INDEX", rev_after)
+        assert.are.equal(opened, staging_after)
+    end)
+end)
