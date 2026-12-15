@@ -218,8 +218,29 @@ describe("git.rev.parse_status", function()
         assert.is_nil(branch)
     end)
 
+    it("reads an untracked dir as a nested repo, its trailing slash stripped", function()
+        local out = "? sub/\0? deep/er/\0? sub.txt\0! build/\0"
+        assert.are.same({
+            { x = "?", y = "?", path = "sub", nested = true },
+            { x = "?", y = "?", path = "deep/er", nested = true },
+            { x = "?", y = "?", path = "sub.txt" },
+            { x = "!", y = "!", path = "build/" },
+        }, rev.parse_status(out))
+    end)
+
     it("returns nothing for empty output", function()
         assert.are.same({}, rev.parse_status(""))
+    end)
+end)
+
+describe("git.rev.untracked_path", function()
+    it("strips a nested repo's trailing slash and marks it", function()
+        assert.are.same({ "sub", true }, { rev.untracked_path("sub/") })
+        assert.are.same({ "a/b", true }, { rev.untracked_path("a/b/") })
+    end)
+
+    it("leaves a file's path as it is", function()
+        assert.are.same({ "a/b.txt" }, { rev.untracked_path("a/b.txt") })
     end)
 end)
 

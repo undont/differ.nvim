@@ -292,6 +292,40 @@ describe(":Differ panel", function()
         p:close()
     end)
 
+    it("lists an untracked nested repo as one row, in tree and name listings", function()
+        local root = fresh_repo()
+        helpers.nested_repo(root, "sub")
+        helpers.nested_repo(root, "deep/er")
+        write(root .. "/u.lua", "untracked\n")
+        vim.cmd.edit(root .. "/u.lua")
+
+        git_src.panel({})
+        local p = Panel.current()
+        assert.are.same({ "Untracked (3)", "▾ deep/", " ? er", "? sub", "? u.lua" }, body(p))
+        p:toggle_listing()
+        assert.are.same({ "Untracked (3)", "? er  ·deep/", "? sub", "? u.lua" }, body(p))
+        p:close()
+    end)
+
+    it("draws devicons' git icon on a nested repo row, not a file icon", function()
+        local root = fresh_repo()
+        helpers.nested_repo(root, "sub")
+        write(root .. "/u.lua", "untracked\n")
+        vim.cmd.edit(root .. "/u.lua")
+        package.loaded["nvim-web-devicons"] = {
+            get_icon = function(name)
+                return name == ".git" and "G" or "F", "DevIcon" .. name
+            end,
+        }
+        local ok, err = pcall(git_src.panel, {})
+        package.loaded["nvim-web-devicons"] = nil
+        assert(ok, err)
+        local p = Panel.current()
+        assert.are.same({ "Untracked (2)", "? G sub", "? F u.lua" }, body(p))
+        assert.are.equal("DevIcon.git", p.meta[file_line(p, "sub")].icon_hl)
+        p:close()
+    end)
+
     it("re-sources one View in place as files are selected", function()
         local root = fresh_repo()
         write(root .. "/a.lua", "local x = 2\nreturn x\n") -- unstaged modify (Unstaged)
@@ -841,6 +875,109 @@ describe(":Differ panel staging (slice C)", function()
         p:stage_op("unstage_all")
         assert.is_nil(entry_of(p, "a.lua", true))
         p:close()
+    end)
+
+    describe("an untracked nested repo", function()
+        local function said()
+            return (_G.notifs[#_G.notifs] or {}).msg or ""
+        end
+
+        it("refuses s and X on its row, with no prompt and no git change", function()
+            local root = fresh_repo()
+            helpers.nested_repo(root, "sub")
+            vim.cmd.edit(root .. "/a.lua")
+            git_src.panel({})
+            local p = Panel.current()
+            local status = git(root, "status", "--porcelain")
+            vim.api.nvim_win_set_cursor(p.winid, { file_line(p, "sub"), 0 })
+
+            _G.notifs = {}
+            local prompt = confirming(1, function()
+                p:stage_op("stage")
+            end)
+            local staged = said()
+            _G.notifs = {}
+            prompt = prompt or confirming(1, function()
+                p:discard()
+            end)
+            local discarded = said()
+            local after = git(root, "status", "--porcelain")
+            p:close()
+            assert.is_nil(prompt)
+            assert.are.equal(status, after)
+            assert.is_truthy(staged:find("^differ: sub is a git repository"), staged)
+            assert.is_truthy(
+                discarded:find("^differ: discard skipped: X .*git repository sub"),
+                discarded
+            )
+        end)
+
+        it("leaves it out of s and X on a dir row, which act on the rest", function()
+            local root = fresh_repo()
+            helpers.nested_repo(root, "deep/er")
+            write(root .. "/deep/f.lua", "f\n")
+            vim.cmd.edit(root .. "/a.lua")
+            git_src.panel({})
+            local p = Panel.current()
+            vim.api.nvim_win_set_cursor(p.winid, { assert(dir_line(p, "deep")), 0 })
+
+            _G.notifs = {}
+            local prompt = confirming(1, function()
+                p:discard()
+            end)
+            local discarded = said()
+            local after_discard = git(root, "status", "--porcelain", "-uall")
+            write(root .. "/deep/f.lua", "f\n")
+            p:refresh()
+            vim.api.nvim_win_set_cursor(p.winid, { assert(dir_line(p, "deep")), 0 })
+            _G.notifs = {}
+            p:stage_op("stage")
+            local staged = said()
+            local after_stage = git(root, "status", "--porcelain", "-uall")
+            p:close()
+            assert.is_nil(prompt:find("deep/er", 1, true), prompt)
+            assert.are.equal("?? deep/er/\n", after_discard)
+            assert.is_truthy(discarded:find("git repository deep/er", 1, true), discarded)
+            assert.are.equal("A  deep/f.lua\n?? deep/er/\n", after_stage)
+            assert.is_truthy(staged:find("^differ: deep/er is a git repository"), staged)
+        end)
+
+        it("leaves it out of s on a section header, which stages the rest", function()
+            local root = fresh_repo()
+            helpers.nested_repo(root, "sub")
+            write(root .. "/u.lua", "u\n")
+            vim.cmd.edit(root .. "/a.lua")
+            git_src.panel({})
+            local p = Panel.current()
+            vim.api.nvim_win_set_cursor(p.winid, { assert(header_line(p, "Untracked")), 0 })
+            _G.notifs = {}
+            p:stage_op("stage")
+            local staged = said()
+            local status = git(root, "status", "--porcelain")
+            p:close()
+            assert.are.equal("A  u.lua\n?? sub/\n", status)
+            assert.is_truthy(staged:find("is a git repository", 1, true), staged)
+        end)
+
+        it("leaves it out of S, which still stages a rename as one move", function()
+            local root = fresh_repo()
+            helpers.nested_repo(root, "sub")
+            vim.uv.fs_rename(root .. "/a.lua", root .. "/b.lua")
+            write(root .. "/u.lua", "u\n")
+            vim.cmd.edit(root .. "/b.lua")
+            git_src.panel({})
+            local p = Panel.current()
+            _G.notifs = {}
+            local prompt = confirming(1, function()
+                p:stage_op("stage_all")
+            end)
+            local staged = said()
+            local status = git(root, "status", "--porcelain")
+            p:close()
+            assert.is_nil(prompt)
+            assert.are.equal("R  a.lua -> b.lua\nA  u.lua\n?? sub/\n", status)
+            assert.is_truthy(staged:find("^differ: sub is a git repository"), staged)
+        end)
     end)
 
     it("unstages all in a repo with no commits", function()
@@ -2068,6 +2205,41 @@ describe(":Differ panel (zero-hunk entries)", function()
         assert.are.equal("empty.txt", v.model.path)
         assert.are.equal("Empty file", v.model.notice)
         p:close()
+    end)
+
+    it("opens an untracked nested repo on a notice, where s and X refuse", function()
+        local root = fresh_repo()
+        helpers.nested_repo(root, "sub")
+        vim.cmd.edit(root .. "/a.lua")
+
+        local p, v = open_only_entry(root)
+        assert.are.equal("sub", v.model.path)
+        assert.are.equal("Untracked git repository", v.model.notice)
+        local status = git(root, "status", "--porcelain")
+        local said = {} ---@type table<string, string>
+        local prompt = confirming(1, function()
+            for _, op in ipairs({
+                "stage_hunk",
+                "stage_all",
+                "stage_lines",
+                "revert_hunk",
+                "revert_lines",
+            }) do
+                _G.notifs = {}
+                v[op](v)
+                said[op] = (_G.notifs[#_G.notifs] or {}).msg or ""
+            end
+        end)
+        local after = git(root, "status", "--porcelain")
+        p:close()
+        assert.is_nil(prompt)
+        assert.are.equal(status, after)
+        for _, op in ipairs({ "stage_hunk", "stage_all", "stage_lines" }) do
+            assert.is_truthy(said[op]:find("^differ: sub is a git repository"), said[op])
+        end
+        for _, op in ipairs({ "revert_hunk", "revert_lines" }) do
+            assert.is_truthy(said[op]:find("^differ: X .*git repository sub"), said[op])
+        end
     end)
 
     for _, kind in ipairs({ "a repo with commits", "a repo with no commits" }) do

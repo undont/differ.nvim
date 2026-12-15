@@ -309,16 +309,7 @@ end
 M.operation, M.operation_label = operation_ops.current, operation_ops.label
 M.operation_theirs = operation_ops.theirs_name
 
--- repo-relative paths of untracked files, respecting .gitignore, in git's order
----@param root string
----@return string[] paths, string|nil err
-function M.untracked(root)
-    local out, err = git({ "ls-files", "--others", "--exclude-standard", "-z" }, root)
-    if not out then
-        return {}, err
-    end
-    return rev.parse_paths(out)
-end
+M.untracked = index_ops.untracked
 
 -- untracked line counts, keyed by repo path and invalidated by the file's own
 -- mtime/size. every panel build and every refresh asks for all of them at once, and
@@ -678,12 +669,18 @@ function M.file_entries(source, root)
         if untracked_err then
             return {}, untracked_err
         end
-        for _, path in ipairs(untracked) do
+        for _, listed in ipairs(untracked) do
+            local path, nested = rev.untracked_path(listed)
+            local additions = 0
+            if not nested then
+                additions = untracked_additions(root, path)
+            end
             out[#out + 1] = {
                 path = path,
                 status = "?",
-                additions = untracked_additions(root, path),
+                additions = additions,
                 deletions = 0,
+                nested = nested,
             }
         end
     end
@@ -767,6 +764,7 @@ local function status_row(s, status, counts, untracked)
         y = s.y,
         previous_path = s.previous_path,
         kept = (s.x == "D" and untracked[s.path]) or nil,
+        nested = s.nested,
         modes = s.modes,
         index_sha = s.index_sha,
     }
@@ -804,7 +802,7 @@ function M.status_sections(root, listing, renames)
             local section, status = row_of(s)
             local counts = s.x == "D" and staged_counts or head_counts
             local row = status_row(s, status, counts, untracked)
-            if status == "?" then
+            if status == "?" and not s.nested then
                 row.additions = untracked_additions(root, s.path)
             end
             local list = rows[section]
@@ -1018,7 +1016,13 @@ local function empty_notice(root, entry, model, args, args_err)
         if err then
             return exec.with_stderr(unread, err)
         end
-        return status == entry.status and empty_or_not or nil
+        if status ~= entry.status then
+            return nil
+        end
+        if entry.nested then
+            return "Untracked git repository"
+        end
+        return empty_or_not
     end
     if not args then
         return exec.with_stderr(unread, args_err)
@@ -1617,6 +1621,11 @@ function M.panel(opts)
                 -- a Staged row has nothing on disk to take; a deletion kept on disk
                 -- would take its untracked copy back in
                 if entry.y == " " then
+                    return false
+                end
+                local why = index_ops.stage_refusal(entry)
+                if why then
+                    notify(why, vim.log.levels.WARN)
                     return false
                 end
                 set_staged(root, entry, true)

@@ -2,6 +2,7 @@
 -- whole-file keys and the diff view's hunk staging both write through here
 
 local exec = require("differ.git.exec")
+local rev = require("differ.git.rev")
 local git, git_ok, notify = exec.git, exec.git_ok, exec.notify
 
 local M = {}
@@ -10,8 +11,9 @@ local M = {}
 M.GITLINK = "160000"
 
 -- why discard refuses an entry, or nil: a staged deletion's copy on disk would be
--- overwritten, and a submodule's checkout can't be moved. the modes are HEAD's and the
--- worktree's; `keys` is the set of the surface the refusal shows on
+-- overwritten, a submodule's checkout can't be moved, and an untracked repo would be
+-- deleted with its history. the modes are HEAD's and the worktree's; `keys` is the set
+-- of the surface the refusal shows on
 ---@param keys differ.KeymapSet
 ---@param entry differ.FileEntry
 ---@param old_mode? string
@@ -19,7 +21,7 @@ M.GITLINK = "160000"
 ---@return string|nil
 function M.discard_refusal(keys, entry, old_mode, new_mode)
     local submodule = old_mode == M.GITLINK or new_mode == M.GITLINK
-    if not (entry.kept or submodule) then
+    if not (entry.kept or submodule or entry.nested) then
         return nil
     end
     local help = require("differ.ui.help")
@@ -31,7 +33,27 @@ function M.discard_refusal(keys, entry, old_mode, new_mode)
         local msg = "%s would overwrite %s on disk; %s unstages the deletion instead"
         return msg:format(discard, entry.path, help.key(keys, "unstage"))
     end
+    if entry.nested then
+        return ("%s won't delete the git repository %s"):format(discard, entry.path)
+    end
     return ("%s can't move the checkout inside the submodule %s"):format(discard, entry.path)
+end
+
+---@param path string
+---@return string
+local function nested_refusal(path)
+    return ("%s is a git repository"):format(path)
+end
+
+-- why staging refuses an entry, or nil: `git add` would take an untracked repo in as
+-- a bare gitlink, with no .gitmodules entry to clone it from
+---@param entry differ.FileEntry
+---@return string|nil
+function M.stage_refusal(entry)
+    if not entry.nested then
+        return nil
+    end
+    return nested_refusal(entry.path)
 end
 
 ---@param root string
@@ -152,10 +174,53 @@ function M.take_commit(root, path, oid)
     return staged_commit(root, path, oid)
 end
 
+-- repo-relative paths of untracked files, respecting .gitignore, in git's order. an
+-- untracked repo keeps git's trailing slash
+---@param root string
+---@return string[] paths, string|nil err
+function M.untracked(root)
+    local out, err = git({ "ls-files", "--others", "--exclude-standard", "-z" }, root)
+    if not out then
+        return {}, err
+    end
+    return rev.parse_paths(out)
+end
+
+-- stage every change but an untracked repo, which stage_refusal turns away. `add -A`
+-- takes one in as a gitlink, so it comes back out after; exec's --literal-pathspecs
+-- rules out an exclude pathspec
 ---@param root string
 ---@return boolean ok
 function M.stage_all(root)
-    return git_ok({ "add", "-A" }, root, "stage all")
+    local untracked, err = M.untracked(root)
+    if err then
+        notify(exec.with_stderr("stage all failed", err), vim.log.levels.ERROR)
+        return false
+    end
+    local nested = {} ---@type string[]
+    for _, raw in ipairs(untracked) do
+        local path, is_nested = rev.untracked_path(raw)
+        if is_nested then
+            nested[#nested + 1] = path
+        end
+    end
+    local ok = git_ok({ "add", "-A" }, root, "stage all")
+    local refused = {} ---@type string[]
+    for _, path in ipairs(nested) do
+        local out, rm_err =
+            git({ "rm", "-q", "-f", "--cached", "--ignore-unmatch", "--", path }, root)
+        if not out then
+            local lead = ("%s is staged as a gitlink; unstaging it failed"):format(path)
+            notify(exec.with_stderr(lead, rm_err), vim.log.levels.ERROR)
+            ok = false
+        else
+            refused[#refused + 1] = nested_refusal(path)
+        end
+    end
+    if #refused > 0 then
+        notify(table.concat(refused, "\n"), vim.log.levels.WARN)
+    end
+    return ok
 end
 
 ---@param root string
