@@ -94,6 +94,8 @@ describe("diff line and word backgrounds", function()
         saved_scheme, saved_background = vim.g.colors_name, vim.o.background
         vim.o.termguicolors = true
         vim.o.background = "dark"
+        -- an earlier module instance would redefine the groups the colourscheme clears
+        pcall(vim.api.nvim_del_augroup_by_name, "differ.highlights")
         vim.cmd.colorscheme("default")
     end)
 
@@ -102,17 +104,51 @@ describe("diff line and word backgrounds", function()
         vim.cmd.colorscheme(saved_scheme or "default")
     end)
 
-    it("gives every layer its own add and delete background", function()
+    for _, background in ipairs({ "dark", "light" }) do
+        it("gives every layer its own add and delete background on " .. background, function()
+            vim.o.background = background
+            reload().setup()
+            local seen = {}
+            for name, colour in pairs(backgrounds()) do
+                assert.is_nil(
+                    seen[colour],
+                    name .. " shares a background with " .. tostring(seen[colour])
+                )
+                seen[colour] = name
+            end
+            assert.are.equal(2 * #LAYERS, vim.tbl_count(seen))
+        end)
+    end
+
+    -- a named colourscheme is reloaded by nvim on the switch; without one nothing is cleared
+    for _, scheme in ipairs({ "default", false }) do
+        local label = scheme and "a named colourscheme" or "no colourscheme"
+
+        it("re-applies its tones on a background switch with " .. label, function()
+            if not scheme then
+                vim.g.colors_name = nil
+            end
+            reload().setup()
+            local dark = backgrounds()
+            vim.o.background = "light"
+            local light = backgrounds()
+            for name, colour in pairs(dark) do
+                assert.are_not.equal(colour, light[name], name)
+            end
+            vim.o.background = "dark"
+            assert.are.same(dark, backgrounds())
+        end)
+    end
+
+    it("keeps an override set after setup across a background switch", function()
+        vim.g.colors_name = nil
         reload().setup()
-        local seen = {}
-        for name, colour in pairs(backgrounds()) do
-            assert.is_nil(
-                seen[colour],
-                name .. " shares a background with " .. tostring(seen[colour])
-            )
-            seen[colour] = name
-        end
-        assert.are.equal(2 * #LAYERS, vim.tbl_count(seen))
+        vim.cmd("highlight differWordAdd guibg=#123456")
+        vim.api.nvim_set_hl(0, "differWordDelete", { bg = 0x654321 })
+        vim.o.background = "light"
+        vim.o.background = "dark"
+        assert.are.equal(0x123456, bg("differWordAdd"))
+        assert.are.equal(0x654321, bg("differWordDelete"))
     end)
 
     it("does not follow the theme's git colours", function()

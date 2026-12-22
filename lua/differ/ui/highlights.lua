@@ -2,9 +2,9 @@
 -- file panel. structural groups are plain links; the panel's status + count groups
 -- carry a semantic palette (green add / yellow modify / blue rename / orange conflict /
 -- red delete) derived from the active theme with hex fallbacks, mirroring the user's
--- diffview/octo colours. the diff line + word backgrounds are set tones, the same on
--- every theme. all are set with `default = true` so explicit user overrides win, and
--- re-applied on `ColorScheme` so theme switches propagate
+-- diffview/octo colours. the diff line + word backgrounds are set tones, one set per
+-- 'background' value. all are set with `default = true` so explicit user overrides win, and
+-- re-applied on `ColorScheme` and on a 'background' change so theme switches propagate
 
 local M = {}
 
@@ -233,20 +233,32 @@ end
 
 local ADD_HUE, DELETE_HUE = 120, 0
 
--- { saturation, lightness } per layer. a word patch differs from its line mostly in
--- saturation: a lighter patch loses contrast with dim foregrounds such as comments
+-- { saturation, lightness } per layer, keyed by 'background'. a word patch differs from
+-- its line mostly in saturation: moving its lightness towards the text costs contrast with
+-- dim foregrounds such as comments
 local TONES = {
-    line = { add = { 0.32, 0.14 }, delete = { 0.38, 0.16 } },
-    cursor = { add = { 0.24, 0.17 }, delete = { 0.28, 0.19 } },
-    word = { add = { 0.55, 0.17 }, delete = { 0.55, 0.22 } },
-    staged_line = { add = { 0.20, 0.12 }, delete = { 0.25, 0.13 } },
-    staged_word = { add = { 0.40, 0.14 }, delete = { 0.40, 0.17 } },
+    dark = {
+        line = { add = { 0.32, 0.14 }, delete = { 0.38, 0.16 } },
+        cursor = { add = { 0.24, 0.17 }, delete = { 0.28, 0.19 } },
+        word = { add = { 0.55, 0.17 }, delete = { 0.55, 0.22 } },
+        staged_line = { add = { 0.20, 0.12 }, delete = { 0.25, 0.13 } },
+        staged_word = { add = { 0.40, 0.14 }, delete = { 0.40, 0.17 } },
+    },
+    light = {
+        line = { add = { 0.50, 0.90 }, delete = { 0.75, 0.93 } },
+        cursor = { add = { 0.30, 0.87 }, delete = { 0.35, 0.89 } },
+        word = { add = { 0.60, 0.81 }, delete = { 0.80, 0.87 } },
+        staged_line = { add = { 0.30, 0.93 }, delete = { 0.50, 0.95 } },
+        staged_word = { add = { 0.42, 0.87 }, delete = { 0.60, 0.91 } },
+    },
 }
 
--- diff line and word backgrounds, bg-only so the syntax foreground shows through
+-- diff line and word backgrounds, bg-only so the syntax foreground shows through. keyed on
+-- 'background' because a transparent theme has no Normal bg to measure
 ---@diagnostic disable-next-line: undefined-doc-name
 ---@return table<string, vim.api.keyset.highlight>
 local function diff_bg_groups()
+    local tones = TONES[vim.o.background]
     local function add(tone)
         return { bg = hsl(ADD_HUE, tone.add[1], tone.add[2]) }
     end
@@ -254,22 +266,46 @@ local function diff_bg_groups()
         return { bg = hsl(DELETE_HUE, tone.delete[1], tone.delete[2]) }
     end
     return {
-        differLineAdd = add(TONES.line),
-        differLineDelete = delete(TONES.line),
-        differCursorLineAdd = add(TONES.cursor),
-        differCursorLineDelete = delete(TONES.cursor),
-        differWordAdd = add(TONES.word),
-        differWordDelete = delete(TONES.word),
-        differStagedLineAdd = add(TONES.staged_line),
-        differStagedLineDelete = delete(TONES.staged_line),
-        differStagedWordAdd = add(TONES.staged_word),
-        differStagedWordDelete = delete(TONES.staged_word),
+        differLineAdd = add(tones.line),
+        differLineDelete = delete(tones.line),
+        differCursorLineAdd = add(tones.cursor),
+        differCursorLineDelete = delete(tones.cursor),
+        differWordAdd = add(tones.word),
+        differWordDelete = delete(tones.word),
+        differStagedLineAdd = add(tones.staged_line),
+        differStagedLineDelete = delete(tones.staged_line),
+        differStagedWordAdd = add(tones.staged_word),
+        differStagedWordDelete = delete(tones.staged_word),
     }
 end
 
+-- each group as it read back after differ last set it. nvim drops the default flag on a
+-- 'background' change, so the flag can't tell a default from a user override
+---@type table<string, table>
+local applied = {}
+
+---@param name string
+---@return table
+local function read(name)
+    local hl = vim.api.nvim_get_hl(0, { name = name })
+    hl.default = nil
+    return hl
+end
+
+-- set one group unless the user owns it. a default never replaces a set group, and a
+-- 'background' change with no named colourscheme clears none, so differ's own needs `force`
+---@param name string
+---@param val table
+local function set_default(name, val)
+    local before = read(name)
+    local ours = vim.tbl_isempty(before) or vim.deep_equal(before, applied[name])
+    vim.api.nvim_set_hl(0, name, vim.tbl_extend("keep", { default = true, force = ours }, val))
+    applied[name] = ours and read(name) or nil
+end
+
 -- (re)define all default highlight groups. `default = true` keeps user overrides
--- authoritative; the ColorScheme autocmd (registered once by setup) re-resolves the
--- palette so it tracks theme changes
+-- authoritative; the autocmds registered once by setup re-resolve the palette so it
+-- tracks theme changes
 local function apply()
     local p = palette()
     local groups = vim.tbl_extend(
@@ -283,7 +319,7 @@ local function apply()
         overview_groups(p)
     )
     for name, val in pairs(groups) do
-        vim.api.nvim_set_hl(0, name, vim.tbl_extend("keep", { default = true }, val))
+        set_default(name, val)
     end
 end
 
@@ -311,8 +347,11 @@ function M.setup()
     apply()
     if not registered then
         registered = true
-        vim.api.nvim_create_autocmd("ColorScheme", {
-            group = vim.api.nvim_create_augroup("differ.highlights", { clear = true }),
+        local group = vim.api.nvim_create_augroup("differ.highlights", { clear = true })
+        vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = apply })
+        vim.api.nvim_create_autocmd("OptionSet", {
+            group = group,
+            pattern = "background",
             callback = apply,
         })
         -- a colorscheme or a late option file can still turn it on, so a setup() during
@@ -320,7 +359,13 @@ function M.setup()
         if vim.v.vim_did_enter == 1 then
             check_termguicolors()
         else
-            vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = check_termguicolors })
+            vim.api.nvim_create_autocmd("VimEnter", {
+                once = true,
+                callback = function()
+                    apply() -- OptionSet doesn't fire during startup
+                    check_termguicolors()
+                end,
+            })
         end
     end
 end
