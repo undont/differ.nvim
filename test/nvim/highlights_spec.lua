@@ -197,3 +197,48 @@ describe("diff line and word backgrounds", function()
         assert.are.equal(0x123456, bg("differWordAdd"))
     end)
 end)
+
+describe("merge and thread backgrounds without a Normal bg", function()
+    local saved_scheme, saved_background
+
+    before_each(function()
+        saved_scheme, saved_background = vim.g.colors_name, vim.o.background
+        vim.o.termguicolors = true
+        vim.o.background = "dark"
+        pcall(vim.api.nvim_del_augroup_by_name, "differ.highlights")
+        vim.cmd.colorscheme("default")
+    end)
+
+    after_each(function()
+        vim.o.background = saved_background
+        vim.cmd.colorscheme(saved_scheme or "default")
+    end)
+
+    -- every channel on the same side of mid-grey as the page the text needs
+    local function assert_page(name, light)
+        local colour = vim.api.nvim_get_hl(0, { name = name, link = false }).bg
+        for _, shift in ipairs({ 1, 256, 65536 }) do
+            local chan = math.floor(colour / shift) % 256
+            assert.are.equal(light, chan > 127, ("%s #%06x"):format(name, colour))
+        end
+    end
+
+    for _, case in ipairs({
+        { text = "dark", fg = 0x202020, light = true },
+        { text = "light", fg = 0xd0d0d0, light = false },
+    }) do
+        it("sit on a page that suits " .. case.text .. " text", function()
+            vim.api.nvim_set_hl(0, "Normal", { fg = case.fg })
+            reload().setup()
+            for _, name in ipairs({
+                "differThread",
+                "differThreadRange",
+                "differMergeOursActive",
+                "differMergeTheirsActive",
+                "differMergeConflict",
+            }) do
+                assert_page(name, case.light)
+            end
+        end)
+    end
+end)

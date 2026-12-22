@@ -3,8 +3,8 @@
 -- carry a semantic palette (green add / yellow modify / blue rename / orange conflict /
 -- red delete) derived from the active theme with hex fallbacks, mirroring the user's
 -- diffview/octo colours. the diff line + word backgrounds are set tones, one set for
--- light text and one for dark. all are set with `default = true` so explicit user overrides win, and
--- re-applied on `ColorScheme` and on a 'background' change so theme switches propagate
+-- light text and one for dark. all are set with `default = true` so explicit user overrides
+-- win, and re-applied on `ColorScheme` and on a 'background' change so theme switches propagate
 
 local M = {}
 
@@ -60,20 +60,6 @@ local function fg_of(groups, fallback)
     return fallback
 end
 
--- the first defined bg among `groups`, else `fallback` (a 0xRRGGBB int)
----@param groups string[]
----@param fallback integer
----@return integer
-local function bg_of(groups, fallback)
-    for _, name in ipairs(groups) do
-        local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
-        if ok and hl and hl.bg then
-            return hl.bg
-        end
-    end
-    return fallback
-end
-
 -- mix `top` over `base` by `alpha` (0..1); both 0xRRGGBB ints, arithmetic only so
 -- there's no bit-op dependency
 ---@param top integer
@@ -121,6 +107,29 @@ end
 local function contrast(a, b)
     local la, lb = luminance(a), luminance(b)
     return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05)
+end
+
+-- the page assumed for each shade where a theme sets no `Normal` bg, as a transparent one
+-- doesn't
+local PAGE = { dark = 0x14161b, light = 0xffffff }
+
+-- the shade of page `Normal` text reads better on. measured from the fg because a theme can
+-- leave 'background' at the wrong value
+---@return "dark"|"light"
+local function page_shade()
+    local fg = vim.api.nvim_get_hl(0, { name = "Normal", link = false }).fg
+    if not fg then
+        return vim.o.background
+    end
+    if contrast(fg, PAGE.dark) >= contrast(fg, PAGE.light) then
+        return "dark"
+    end
+    return "light"
+end
+
+---@return integer
+local function page_bg()
+    return vim.api.nvim_get_hl(0, { name = "Normal", link = false }).bg or PAGE[page_shade()]
 end
 
 -- semantic status palette, resolved against the current theme. GitSigns groups
@@ -178,7 +187,7 @@ end
 ---@diagnostic disable-next-line: undefined-doc-name
 ---@return table<string, vim.api.keyset.highlight>
 local function thread_groups(p)
-    local base = bg_of({ "Normal" }, 0x14161b)
+    local base = page_bg()
     local panel = blend(p.blue, base, 0.12) -- subtle blue-tinted panel
     return {
         differThread = { fg = p.blue, bg = panel },
@@ -226,7 +235,7 @@ end
 ---@diagnostic disable-next-line: undefined-doc-name
 ---@return table<string, vim.api.keyset.highlight>
 local function merge_groups(p)
-    local base = bg_of({ "Normal" }, 0x14161b)
+    local base = page_bg()
     local w, active, strong = 0.16, 0.28, 0.24
     return {
         differMergeOurs = { bg = blend(p.green, base, w) },
@@ -253,7 +262,7 @@ end
 
 local ADD_HUE, DELETE_HUE = 120, 0
 
--- { saturation, lightness } per layer, keyed by the page they suit. a word patch differs from
+-- { saturation, lightness } per layer, keyed by `page_shade`. a word patch differs from
 -- its line mostly in saturation: moving its lightness towards the text costs contrast with
 -- dim foregrounds such as comments
 local TONES = {
@@ -273,27 +282,11 @@ local TONES = {
     },
 }
 
--- the set `Normal` text reads better on. measured from the fg because a transparent theme
--- has no `Normal` bg, and a theme can leave 'background' at the wrong value
-local function readable_tones()
-    local fg = vim.api.nvim_get_hl(0, { name = "Normal", link = false }).fg
-    if not fg then
-        return TONES[vim.o.background]
-    end
-    local function on_line(tones)
-        return contrast(fg, hsl(ADD_HUE, tones.line.add[1], tones.line.add[2]))
-    end
-    if on_line(TONES.dark) >= on_line(TONES.light) then
-        return TONES.dark
-    end
-    return TONES.light
-end
-
 -- diff line and word backgrounds, bg-only so the syntax foreground shows through
 ---@diagnostic disable-next-line: undefined-doc-name
 ---@return table<string, vim.api.keyset.highlight>
 local function diff_bg_groups()
-    local tones = readable_tones()
+    local tones = TONES[page_shade()]
     local function add(tone)
         return { bg = hsl(ADD_HUE, tone.add[1], tone.add[2]) }
     end
