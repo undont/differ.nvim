@@ -1,11 +1,10 @@
 -- highlight group definitions for diff lines, word-level spans, threads, and the
--- file panel. structural groups are plain links; the diff line + word backgrounds
--- and the panel's status + count groups carry a semantic palette (green add / yellow
--- modify / blue rename / orange conflict / red delete) derived from the active theme
--- with hex fallbacks, mirroring the user's diffview/octo colours. the line + word
--- backgrounds are a coherent two-tone pair from one colour per side (see
--- diff_bg_groups). all are set with `default = true` so explicit user overrides win,
--- and re-applied on `ColorScheme` so theme switches propagate
+-- file panel. structural groups are plain links; the panel's status + count groups
+-- carry a semantic palette (green add / yellow modify / blue rename / orange conflict /
+-- red delete) derived from the active theme with hex fallbacks, mirroring the user's
+-- diffview/octo colours. the diff line + word backgrounds are set tones, the same on
+-- every theme. all are set with `default = true` so explicit user overrides win, and
+-- re-applied on `ColorScheme` so theme switches propagate
 
 local M = {}
 
@@ -88,6 +87,20 @@ local function blend(top, base, alpha)
         return math.floor(b + (t - b) * alpha + 0.5) % 256
     end
     return chan(65536) * 65536 + chan(256) * 256 + chan(1)
+end
+
+-- hue in degrees, saturation and lightness 0..1, to a 0xRRGGBB int
+---@param h number
+---@param s number
+---@param l number
+---@return integer
+local function hsl(h, s, l)
+    local a = s * math.min(l, 1 - l)
+    local function chan(n)
+        local k = (n + h / 30) % 12
+        return math.floor((l - a * math.max(-1, math.min(k - 3, 9 - k, 1))) * 255 + 0.5)
+    end
+    return chan(0) * 65536 + chan(8) * 256 + chan(4)
 end
 
 -- semantic status palette, resolved against the current theme. GitSigns groups
@@ -185,8 +198,8 @@ end
 
 -- merge-tool region backgrounds: one quiet tint per side so each conflict slab
 -- reads as that version (ours green, theirs blue, base muted) and the result's
--- unresolved block stands out in the conflict orange. same blend recipe as the diff
--- line backgrounds, bg-only so native syntax shows through. the UX-polish slice
+-- unresolved block stands out in the conflict orange. blended from the palette over the
+-- editor bg, bg-only so native syntax shows through. the UX-polish slice
 -- adds: active vs inactive intensities (the block under the cursor at full strength, the
 -- rest faint), the ▌ input-slab sign, a stronger input body tint, and the resolved flash
 ---@param p table<string, integer>
@@ -218,39 +231,39 @@ local function merge_groups(p)
     }
 end
 
--- coherent two-tone diff backgrounds: a quiet line tint and a richer same-hue word
--- patch, both blended from one vivid colour per side (the add/delete fg) over the
--- editor bg. deriving line and patch from the same source keeps the hue identical
--- and steps only saturation/lightness, so the changed words read as a deeper block
--- of the line they sit on (the claude-style look) instead of a clashing overlay.
--- the vivid fg is a mid-tone, so the same alpha lightens on dark themes and darkens
--- on light ones, no per-theme branching. word spans are bg-only (no fg/bold) so the
--- syntax foreground shows through. these replace the old DiffAdd/DiffDelete links
----@param p table<string, integer>
+local ADD_HUE, DELETE_HUE = 120, 0
+
+-- { saturation, lightness } per layer. a word patch differs from its line mostly in
+-- saturation: a lighter patch loses contrast with dim foregrounds such as comments
+local TONES = {
+    line = { add = { 0.32, 0.14 }, delete = { 0.38, 0.16 } },
+    cursor = { add = { 0.24, 0.17 }, delete = { 0.28, 0.19 } },
+    word = { add = { 0.55, 0.17 }, delete = { 0.55, 0.22 } },
+    staged_line = { add = { 0.20, 0.12 }, delete = { 0.25, 0.13 } },
+    staged_word = { add = { 0.40, 0.14 }, delete = { 0.40, 0.17 } },
+}
+
+-- diff line and word backgrounds, bg-only so the syntax foreground shows through
 ---@diagnostic disable-next-line: undefined-doc-name
 ---@return table<string, vim.api.keyset.highlight>
-local function diff_bg_groups(p)
-    local base = bg_of({ "Normal" }, 0x14161b)
-    local line, cursor, word = 0.22, 0.36, 0.52 -- blend weights toward the vivid colour; tune to taste
-    -- staged hunks keep the same-hue deep diff but quieter, so they read as set-aside
-    -- yet still show what changed; well under the live weights so staged reads distinctly
-    -- dimmer; line/word stay paired so the word patch still pops
-    local staged_line, staged_word = 0.12, 0.34
+local function diff_bg_groups()
+    local function add(tone)
+        return { bg = hsl(ADD_HUE, tone.add[1], tone.add[2]) }
+    end
+    local function delete(tone)
+        return { bg = hsl(DELETE_HUE, tone.delete[1], tone.delete[2]) }
+    end
     return {
-        differLineAdd = { bg = blend(p.green, base, line) },
-        differLineDelete = { bg = blend(p.red, base, line) },
-        -- the cursor line over an add/delete line: the same hue, well clear of the line
-        -- tint so it reads as the current line over text (not just past EOL) yet still as
-        -- added/removed; word spans stay a notch above so they show through
-        differCursorLineAdd = { bg = blend(p.green, base, cursor) },
-        differCursorLineDelete = { bg = blend(p.red, base, cursor) },
-        differWordAdd = { bg = blend(p.green, base, word) },
-        differWordDelete = { bg = blend(p.red, base, word) },
-        -- dimmed deep diff for staged hunks (same hue, quieter than the live tints)
-        differStagedLineAdd = { bg = blend(p.green, base, staged_line) },
-        differStagedLineDelete = { bg = blend(p.red, base, staged_line) },
-        differStagedWordAdd = { bg = blend(p.green, base, staged_word) },
-        differStagedWordDelete = { bg = blend(p.red, base, staged_word) },
+        differLineAdd = add(TONES.line),
+        differLineDelete = delete(TONES.line),
+        differCursorLineAdd = add(TONES.cursor),
+        differCursorLineDelete = delete(TONES.cursor),
+        differWordAdd = add(TONES.word),
+        differWordDelete = delete(TONES.word),
+        differStagedLineAdd = add(TONES.staged_line),
+        differStagedLineDelete = delete(TONES.staged_line),
+        differStagedWordAdd = add(TONES.staged_word),
+        differStagedWordDelete = delete(TONES.staged_word),
     }
 end
 
@@ -264,7 +277,7 @@ local function apply()
         {},
         LINKS,
         status_groups(p),
-        diff_bg_groups(p),
+        diff_bg_groups(),
         merge_groups(p),
         thread_groups(p),
         overview_groups(p)

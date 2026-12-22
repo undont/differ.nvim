@@ -70,3 +70,66 @@ describe("highlights termguicolors guard", function()
         assert.is_truthy(vim.api.nvim_get_hl(0, { name = "differMergeOurs" }).bg)
     end)
 end)
+
+describe("diff line and word backgrounds", function()
+    local LAYERS = { "Line", "CursorLine", "Word", "StagedLine", "StagedWord" }
+    local saved_scheme, saved_background
+
+    local function bg(name)
+        return vim.api.nvim_get_hl(0, { name = name, link = false }).bg
+    end
+
+    local function backgrounds()
+        local out = {}
+        for _, layer in ipairs(LAYERS) do
+            for _, side in ipairs({ "Add", "Delete" }) do
+                local name = "differ" .. layer .. side
+                out[name] = bg(name)
+            end
+        end
+        return out
+    end
+
+    before_each(function()
+        saved_scheme, saved_background = vim.g.colors_name, vim.o.background
+        vim.o.termguicolors = true
+        vim.o.background = "dark"
+        vim.cmd.colorscheme("default")
+    end)
+
+    after_each(function()
+        vim.o.background = saved_background
+        vim.cmd.colorscheme(saved_scheme or "default")
+    end)
+
+    it("gives every layer its own add and delete background", function()
+        reload().setup()
+        local seen = {}
+        for name, colour in pairs(backgrounds()) do
+            assert.is_nil(
+                seen[colour],
+                name .. " shares a background with " .. tostring(seen[colour])
+            )
+            seen[colour] = name
+        end
+        assert.are.equal(2 * #LAYERS, vim.tbl_count(seen))
+    end)
+
+    it("does not follow the theme's git colours", function()
+        reload().setup()
+        local before = backgrounds()
+        -- drops the groups without firing ColorScheme, so setup defines them afresh
+        vim.cmd("highlight clear")
+        vim.api.nvim_set_hl(0, "GitSignsAdd", { fg = 0xff00ff })
+        vim.api.nvim_set_hl(0, "GitSignsDelete", { fg = 0x00ffff })
+        reload().setup()
+        assert.are.equal(0xff00ff, vim.api.nvim_get_hl(0, { name = "differPanelAdd" }).fg)
+        assert.are.same(before, backgrounds())
+    end)
+
+    it("keeps a user override set before setup", function()
+        vim.api.nvim_set_hl(0, "differWordAdd", { bg = 0x123456 })
+        reload().setup()
+        assert.are.equal(0x123456, bg("differWordAdd"))
+    end)
+end)
