@@ -496,7 +496,11 @@ function M.build(root, relpath, head)
     if kind ~= "text" then
         return whole_model(root, relpath, head, no_ancestor, missing, kind, sides)
     end
-    local result_text = git.read({ kind = "worktree", label = "WORKTREE" }, root, relpath)
+    local result_text, result_err =
+        git.read({ kind = "worktree", label = "WORKTREE" }, root, relpath)
+    if result_err then
+        return nil, result_err
+    end
     if not result_text then
         local model = whole_model(root, relpath, head, no_ancestor, missing, kind, sides)
         if missing ~= "both" then

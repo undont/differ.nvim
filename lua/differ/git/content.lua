@@ -141,19 +141,96 @@ local function as_staged(root, relpath, data)
     return show.stdout
 end
 
--- read a side's content for `relpath` (repo-root-relative). returns the content
--- (possibly ""), or nil when the file is absent on that side (added/deleted);
--- callers treat nil as an empty file so the diff renders an add/delete.
--- the worktree side reads through the clean filter (as_staged) so it lands in
--- the same domain as the index/rev sides
+-- whether `relpath` holds a blob in `ref`'s tree, or at the index's stage 0. a gitlink,
+-- a tree or a conflicted path holds none. nil and git's stderr when the listing failed;
+-- HEAD in a repo with no commits holds nothing
 ---@param ref differ.git.Ref
 ---@param root string
 ---@param relpath string
----@return string|nil
+---@return boolean|nil held, string|nil err
+local function holds_blob(ref, root, relpath)
+    local args = { "ls-tree", "-z", ref.rev, "--", relpath }
+    local entry = "^%d+ blob %x+$"
+    if ref.kind == "index" then
+        args = { "ls-files", "-s", "-z", "--", relpath }
+        entry = "^1[02]%d+ %x+ 0$" -- 100644, 100755, 120000: not a 160000 gitlink
+    end
+    local out, err = git_raw(args, root)
+    if not out then
+        if ref.rev == "HEAD" then
+            local base = exec.base(root)
+            if base and base ~= "HEAD" then
+                return false
+            end
+        end
+        return nil, err or ""
+    end
+    for _, record in ipairs(vim.split(out, "\0", { plain = true })) do
+        local meta, path = record:match("^([^\t]+)\t(.*)$")
+        if path == relpath and meta:match(entry) then
+            return true
+        end
+    end
+    return false
+end
+
+-- a worktree file that read_file couldn't read: nil when nothing is there to read (a
+-- directory counts as nothing, as a gitlink's checkout), else why it couldn't be read
+---@param abs string
+---@return string|nil err
+local function unreadable(abs)
+    local st, err, name = (vim.uv or vim.loop).fs_lstat(abs)
+    if not st then
+        if name == "ENOENT" or name == "ENOTDIR" then
+            return nil
+        end
+        return err or ""
+    end
+    if st.type == "directory" then
+        return nil
+    end
+    local fd, open_err = io.open(abs, "rb")
+    if fd then
+        fd:close()
+    end
+    return open_err or ""
+end
+
+-- a failed read's error, led by the side and path it failed on
+---@param ref differ.git.Ref
+---@param relpath string
+---@param err string
+---@return string
+local function read_failed(ref, relpath, err)
+    local where = "at " .. ref.label
+    if ref.kind == "index" then
+        where = "from the index"
+    elseif ref.kind == "worktree" then
+        where = "in the worktree"
+    end
+    return exec.with_stderr(("couldn't read %s %s"):format(relpath, where), err)
+end
+
+-- read a side's content for `relpath` (repo-root-relative): the content (possibly ""),
+-- nil when the file is absent on that side (added/deleted), or nil and the error, naming
+-- the side and path, when the read failed. the worktree side reads through the clean
+-- filter (as_staged) so it lands in the same domain as the index/rev sides
+---@param ref differ.git.Ref
+---@param root string
+---@param relpath string
+---@return string|nil text, string|nil err
 function M.read(ref, root, relpath)
     if ref.kind == "worktree" then
-        local data = M.read_file(root .. "/" .. relpath)
-        return data and as_staged(root, relpath, data) or nil
+        local abs = root .. "/" .. relpath
+        local data = M.read_file(abs)
+        if not data then
+            local err = unreadable(abs)
+            if not err then
+                return nil
+            end
+            return nil, read_failed(ref, relpath, err)
+        end
+        return as_staged(root, relpath, data)
     end
     -- a rev is `<rev>:path`; the index is `:0:path`, since `:path` reads a leading
     -- `1:` as a stage number
@@ -165,7 +242,16 @@ function M.read(ref, root, relpath)
     if answered and object.kind == "blob" then
         return object.text
     end
-    return git_raw({ "show", spec }, root) -- nil if the path is absent in that tree
+    local out, show_err = git_raw({ "show", spec }, root)
+    if out then
+        return out
+    end
+    -- git show exits 128 for an absent path and a broken repo alike
+    local held, err = holds_blob(ref, root, relpath)
+    if held == false then
+        return nil
+    end
+    return nil, read_failed(ref, relpath, err or show_err or "")
 end
 
 -- the entry's `diff --raw` line under `args`'s pair, or nil when the pair no longer
@@ -278,9 +364,10 @@ local function index_blob(root, relpath)
     return M.blob(root, sha)
 end
 
--- a row's three diffs and the index blob they read, or nil when the index can't be
--- read. HEAD (at a rename's old path) and the worktree come from `shown` when given,
--- the index from `index` when given
+-- a row's three diffs and the index blob they read, or nil when a side can't be read
+-- (an absent HEAD or worktree side reads as empty), with `err` naming a HEAD or
+-- worktree side that failed. HEAD (at a rename's old path) and the worktree come from
+-- `shown` when given, the index from `index` when given
 ---@param root string
 ---@param entry differ.FileEntry
 ---@param shown differ.DiffModel|nil -- the row's HEAD<->worktree model, read in this action
@@ -289,6 +376,7 @@ end
 ---@return differ.DiffModel|nil head_index
 ---@return differ.DiffModel|nil index_work
 ---@return differ.git.Blob|nil index
+---@return string|nil err
 function M.three_models(root, entry, shown, index)
     index = index or index_blob(root, index_path(entry))
     if not index then
@@ -298,10 +386,17 @@ function M.three_models(root, entry, shown, index)
     if shown then
         head, work = shown.old_text, shown.new_text
     else
-        -- absent and failed both read as nil. the diff view's writes check the drawn
-        -- text against these first (drawn_current); the frozen views' reads don't
-        head = M.read(HEAD, root, entry.previous_path or entry.path) or ""
-        work = M.read(WORKTREE, root, entry.path) or ""
+        local head_path = entry.previous_path or entry.path
+        local err
+        head, err = M.read(HEAD, root, head_path)
+        if err then
+            return nil, nil, nil, nil, err
+        end
+        work, err = M.read(WORKTREE, root, entry.path)
+        if err then
+            return nil, nil, nil, nil, err
+        end
+        head, work = head or "", work or ""
     end
     local head_work, head_index, index_work =
         M.three_diffs(root, entry.path, head, index.text, work)

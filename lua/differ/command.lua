@@ -238,12 +238,13 @@ function M.continue()
     require("differ.merge.continue").pick()
 end
 
--- :Differ log [arg]: file history. no arg or an arg naming a readable file →
+-- :Differ log [arg]: file history. no arg or an arg naming a file on disk →
 -- single-file history (that file, else the current buffer); `base` is the trunk
 -- shortcut → branch-range history of `<base>...HEAD`; any other arg is a rev-range.
 -- bare `:Differ log` with no real file in the buffer falls back to full HEAD history
 ---@param arg string|nil
 function M.log(arg)
+    local on_disk = require("differ.util.fs").on_disk
     if arg == "base" then
         local base = require("differ.git").resolve_base()
         if not base then
@@ -251,14 +252,14 @@ function M.log(arg)
         end
         return require("differ.git").range_history({ range = base .. "...HEAD" })
     end
-    if arg and arg ~= "" and vim.fn.filereadable(vim.fn.fnamemodify(arg, ":p")) == 0 then
+    if arg and arg ~= "" and not on_disk(vim.fn.fnamemodify(arg, ":p")) then
         return require("differ.git").range_history({ range = arg })
     end
     -- bare `:Differ log` with no real file in the buffer (dashboard/unnamed/home
     -- screen) falls back to the full HEAD history rather than warning
     if not arg or arg == "" then
         local file = vim.api.nvim_buf_get_name(0)
-        if file == "" or vim.fn.filereadable(file) == 0 then
+        if file == "" or not on_disk(file) then
             return require("differ.git").range_history({ range = "HEAD" })
         end
     end
