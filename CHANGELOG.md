@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Diff backgrounds are now set green and red tones for light or dark text, instead of a blend of the theme's git colours, so comments and other dim text are easier to read on changed words
+
+### Fixed
+
+- On a transparent light theme, the merge tool and PR comment threads drew near-black blocks behind dark text; they are now light
+- With no colourscheme set, changing `background` mid-session left differ's colours as they were; they now follow it
+
+## [0.2.54] — 2026-12-22
+
 ### Fixed
 
 - A file differ couldn't read (no read permission, or git failing to read it) showed as added or deleted, and line `X` compared against empty text; the view now opens on a notice naming the file and git's error, and writes that need the file refuse
