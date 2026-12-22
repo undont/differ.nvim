@@ -2,8 +2,8 @@
 -- file panel. structural groups are plain links; the panel's status + count groups
 -- carry a semantic palette (green add / yellow modify / blue rename / orange conflict /
 -- red delete) derived from the active theme with hex fallbacks, mirroring the user's
--- diffview/octo colours. the diff line + word backgrounds are set tones, one set per
--- 'background' value. all are set with `default = true` so explicit user overrides win, and
+-- diffview/octo colours. the diff line + word backgrounds are set tones, one set for
+-- light text and one for dark. all are set with `default = true` so explicit user overrides win, and
 -- re-applied on `ColorScheme` and on a 'background' change so theme switches propagate
 
 local M = {}
@@ -101,6 +101,26 @@ local function hsl(h, s, l)
         return math.floor((l - a * math.max(-1, math.min(k - 3, 9 - k, 1))) * 255 + 0.5)
     end
     return chan(0) * 65536 + chan(8) * 256 + chan(4)
+end
+
+-- WCAG relative luminance of a 0xRRGGBB int, 0..1
+---@param colour integer
+---@return number
+local function luminance(colour)
+    local function chan(shift)
+        local c = math.floor(colour / shift) % 256 / 255
+        return c <= 0.04045 and c / 12.92 or ((c + 0.055) / 1.055) ^ 2.4
+    end
+    return 0.2126 * chan(65536) + 0.7152 * chan(256) + 0.0722 * chan(1)
+end
+
+-- WCAG contrast ratio, 1..21
+---@param a integer
+---@param b integer
+---@return number
+local function contrast(a, b)
+    local la, lb = luminance(a), luminance(b)
+    return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05)
 end
 
 -- semantic status palette, resolved against the current theme. GitSigns groups
@@ -233,7 +253,7 @@ end
 
 local ADD_HUE, DELETE_HUE = 120, 0
 
--- { saturation, lightness } per layer, keyed by 'background'. a word patch differs from
+-- { saturation, lightness } per layer, keyed by the page they suit. a word patch differs from
 -- its line mostly in saturation: moving its lightness towards the text costs contrast with
 -- dim foregrounds such as comments
 local TONES = {
@@ -253,12 +273,27 @@ local TONES = {
     },
 }
 
--- diff line and word backgrounds, bg-only so the syntax foreground shows through. keyed on
--- 'background' because a transparent theme has no Normal bg to measure
+-- the set `Normal` text reads better on. measured from the fg because a transparent theme
+-- has no `Normal` bg, and a theme can leave 'background' at the wrong value
+local function readable_tones()
+    local fg = vim.api.nvim_get_hl(0, { name = "Normal", link = false }).fg
+    if not fg then
+        return TONES[vim.o.background]
+    end
+    local function on_line(tones)
+        return contrast(fg, hsl(ADD_HUE, tones.line.add[1], tones.line.add[2]))
+    end
+    if on_line(TONES.dark) >= on_line(TONES.light) then
+        return TONES.dark
+    end
+    return TONES.light
+end
+
+-- diff line and word backgrounds, bg-only so the syntax foreground shows through
 ---@diagnostic disable-next-line: undefined-doc-name
 ---@return table<string, vim.api.keyset.highlight>
 local function diff_bg_groups()
-    local tones = TONES[vim.o.background]
+    local tones = readable_tones()
     local function add(tone)
         return { bg = hsl(ADD_HUE, tone.add[1], tone.add[2]) }
     end

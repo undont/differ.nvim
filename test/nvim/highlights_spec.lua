@@ -140,6 +140,34 @@ describe("diff line and word backgrounds", function()
         end)
     end
 
+    for _, case in ipairs({
+        { text = "light", background = "light", fg = 0xc0c0c0, same_as = "dark" },
+        { text = "dark", background = "dark", fg = 0x404040, same_as = "light" },
+    }) do
+        local label = ("%s text with background=%s"):format(case.text, case.background)
+
+        it("picks the tones by the text colour: " .. label, function()
+            vim.o.background = case.same_as
+            reload().setup()
+            local expected = backgrounds()
+            vim.o.background = case.background
+            vim.api.nvim_set_hl(0, "Normal", { fg = case.fg })
+            vim.api.nvim_exec_autocmds("ColorScheme", {})
+            assert.are.same(expected, backgrounds())
+        end)
+    end
+
+    it("falls back to 'background' when Normal has no fg", function()
+        reload().setup()
+        local dark = backgrounds()
+        vim.o.background = "light"
+        local light = backgrounds()
+        vim.api.nvim_set_hl(0, "Normal", {})
+        vim.api.nvim_exec_autocmds("ColorScheme", {})
+        assert.are.same(light, backgrounds())
+        assert.are_not.same(dark, light)
+    end)
+
     it("keeps an override set after setup across a background switch", function()
         vim.g.colors_name = nil
         reload().setup()
