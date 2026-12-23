@@ -320,6 +320,10 @@ The lifecycle verbs act on the active session's PR:
 
 `:checkhealth differ` reports the requirements, your `setup()` options, the resolved sidecar and its handshake, and a GitHub token if one is available. [Troubleshooting](TROUBLESHOOTING.md) (`:h differ-troubleshooting.txt`) covers what to do when one of them is wrong.
 
+### Vim sessions
+
+Restoring a vim session (`:mksession`, or a plugin built on it) brings differ's tabs back where they were: local diffs, history and pull requests, each on the file you had selected. They reopen with the arguments you gave them, so `base` or `HEAD~3` resolves afresh. A pull request loads when you enter its tab, and the tab says why if it can't. Cursor position, scroll and folds aren't kept, a panel you moved after opening returns to where it opened, and a merge tool tab is closed instead of restored.
+
 ### Lua API
 
 ```lua
