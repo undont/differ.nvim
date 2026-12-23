@@ -49,7 +49,7 @@ Under a `cmd` lazy-load, prefer that over `require("differ.lualine")`; see [trou
 
 ## Highlight groups
 
-Every group is defined with `default = true`, so a `:highlight` of your own wins and survives a colorscheme change. The palette is re-resolved on `ColorScheme`, so the defaults track your theme without a reload. Typing `:hi differ` and pressing `<Tab>` completes all highlights with their current values.
+Every group is defined with `default = true`, so a `:highlight` of your own wins and survives a colorscheme change. The defaults are re-resolved on `ColorScheme` and when `background` changes. Diff line and word backgrounds are fixed green and red tones, one set for light text and one for dark; the rest of the palette tracks your theme. Typing `:hi differ` and pressing `<Tab>` completes all highlights with their current values.
 
 ### Diff lines and words
 

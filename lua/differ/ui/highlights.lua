@@ -1,11 +1,10 @@
 -- highlight group definitions for diff lines, word-level spans, threads, and the
--- file panel. structural groups are plain links; the diff line + word backgrounds
--- and the panel's status + count groups carry a semantic palette (green add / yellow
--- modify / blue rename / orange conflict / red delete) derived from the active theme
--- with hex fallbacks, mirroring the user's diffview/octo colours. the line + word
--- backgrounds are a coherent two-tone pair from one colour per side (see
--- diff_bg_groups). all are set with `default = true` so explicit user overrides win,
--- and re-applied on `ColorScheme` so theme switches propagate
+-- file panel. structural groups are plain links; the panel's status + count groups
+-- carry a semantic palette (green add / yellow modify / blue rename / orange conflict /
+-- red delete) derived from the active theme with hex fallbacks, mirroring the user's
+-- diffview/octo colours. the diff line + word backgrounds are set tones, one set for
+-- light text and one for dark. all are set with `default = true` so explicit user overrides
+-- win, and re-applied on `ColorScheme` and on a 'background' change so theme switches propagate
 
 local M = {}
 
@@ -61,20 +60,6 @@ local function fg_of(groups, fallback)
     return fallback
 end
 
--- the first defined bg among `groups`, else `fallback` (a 0xRRGGBB int)
----@param groups string[]
----@param fallback integer
----@return integer
-local function bg_of(groups, fallback)
-    for _, name in ipairs(groups) do
-        local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
-        if ok and hl and hl.bg then
-            return hl.bg
-        end
-    end
-    return fallback
-end
-
 -- mix `top` over `base` by `alpha` (0..1); both 0xRRGGBB ints, arithmetic only so
 -- there's no bit-op dependency
 ---@param top integer
@@ -88,6 +73,63 @@ local function blend(top, base, alpha)
         return math.floor(b + (t - b) * alpha + 0.5) % 256
     end
     return chan(65536) * 65536 + chan(256) * 256 + chan(1)
+end
+
+-- hue in degrees, saturation and lightness 0..1, to a 0xRRGGBB int
+---@param h number
+---@param s number
+---@param l number
+---@return integer
+local function hsl(h, s, l)
+    local a = s * math.min(l, 1 - l)
+    local function chan(n)
+        local k = (n + h / 30) % 12
+        return math.floor((l - a * math.max(-1, math.min(k - 3, 9 - k, 1))) * 255 + 0.5)
+    end
+    return chan(0) * 65536 + chan(8) * 256 + chan(4)
+end
+
+-- WCAG relative luminance of a 0xRRGGBB int, 0..1
+---@param colour integer
+---@return number
+local function luminance(colour)
+    local function chan(shift)
+        local c = math.floor(colour / shift) % 256 / 255
+        return c <= 0.04045 and c / 12.92 or ((c + 0.055) / 1.055) ^ 2.4
+    end
+    return 0.2126 * chan(65536) + 0.7152 * chan(256) + 0.0722 * chan(1)
+end
+
+-- WCAG contrast ratio, 1..21
+---@param a integer
+---@param b integer
+---@return number
+local function contrast(a, b)
+    local la, lb = luminance(a), luminance(b)
+    return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05)
+end
+
+-- the page assumed for each shade where a theme sets no `Normal` bg, as a transparent one
+-- doesn't
+local PAGE = { dark = 0x14161b, light = 0xffffff }
+
+-- the shade of page `Normal` text reads better on. measured from the fg because a theme can
+-- leave 'background' at the wrong value
+---@return "dark"|"light"
+local function page_shade()
+    local fg = vim.api.nvim_get_hl(0, { name = "Normal", link = false }).fg
+    if not fg then
+        return vim.o.background
+    end
+    if contrast(fg, PAGE.dark) >= contrast(fg, PAGE.light) then
+        return "dark"
+    end
+    return "light"
+end
+
+---@return integer
+local function page_bg()
+    return vim.api.nvim_get_hl(0, { name = "Normal", link = false }).bg or PAGE[page_shade()]
 end
 
 -- semantic status palette, resolved against the current theme. GitSigns groups
@@ -145,7 +187,7 @@ end
 ---@diagnostic disable-next-line: undefined-doc-name
 ---@return table<string, vim.api.keyset.highlight>
 local function thread_groups(p)
-    local base = bg_of({ "Normal" }, 0x14161b)
+    local base = page_bg()
     local panel = blend(p.blue, base, 0.12) -- subtle blue-tinted panel
     return {
         differThread = { fg = p.blue, bg = panel },
@@ -185,15 +227,15 @@ end
 
 -- merge-tool region backgrounds: one quiet tint per side so each conflict slab
 -- reads as that version (ours green, theirs blue, base muted) and the result's
--- unresolved block stands out in the conflict orange. same blend recipe as the diff
--- line backgrounds, bg-only so native syntax shows through. the UX-polish slice
+-- unresolved block stands out in the conflict orange. blended from the palette over the
+-- editor bg, bg-only so native syntax shows through. the UX-polish slice
 -- adds: active vs inactive intensities (the block under the cursor at full strength, the
 -- rest faint), the ▌ input-slab sign, a stronger input body tint, and the resolved flash
 ---@param p table<string, integer>
 ---@diagnostic disable-next-line: undefined-doc-name
 ---@return table<string, vim.api.keyset.highlight>
 local function merge_groups(p)
-    local base = bg_of({ "Normal" }, 0x14161b)
+    local base = page_bg()
     local w, active, strong = 0.16, 0.28, 0.24
     return {
         differMergeOurs = { bg = blend(p.green, base, w) },
@@ -218,45 +260,80 @@ local function merge_groups(p)
     }
 end
 
--- coherent two-tone diff backgrounds: a quiet line tint and a richer same-hue word
--- patch, both blended from one vivid colour per side (the add/delete fg) over the
--- editor bg. deriving line and patch from the same source keeps the hue identical
--- and steps only saturation/lightness, so the changed words read as a deeper block
--- of the line they sit on (the claude-style look) instead of a clashing overlay.
--- the vivid fg is a mid-tone, so the same alpha lightens on dark themes and darkens
--- on light ones, no per-theme branching. word spans are bg-only (no fg/bold) so the
--- syntax foreground shows through. these replace the old DiffAdd/DiffDelete links
----@param p table<string, integer>
+local ADD_HUE, DELETE_HUE = 120, 0
+
+-- { saturation, lightness } per layer, keyed by `page_shade`. a word patch differs from
+-- its line mostly in saturation: moving its lightness towards the text costs contrast with
+-- dim foregrounds such as comments
+local TONES = {
+    dark = {
+        line = { add = { 0.32, 0.14 }, delete = { 0.38, 0.16 } },
+        cursor = { add = { 0.24, 0.17 }, delete = { 0.28, 0.19 } },
+        word = { add = { 0.55, 0.17 }, delete = { 0.55, 0.22 } },
+        staged_line = { add = { 0.20, 0.12 }, delete = { 0.25, 0.13 } },
+        staged_word = { add = { 0.40, 0.14 }, delete = { 0.40, 0.17 } },
+    },
+    light = {
+        line = { add = { 0.50, 0.90 }, delete = { 0.75, 0.93 } },
+        cursor = { add = { 0.30, 0.87 }, delete = { 0.35, 0.89 } },
+        word = { add = { 0.60, 0.81 }, delete = { 0.80, 0.87 } },
+        staged_line = { add = { 0.30, 0.93 }, delete = { 0.50, 0.95 } },
+        staged_word = { add = { 0.42, 0.87 }, delete = { 0.60, 0.91 } },
+    },
+}
+
+-- diff line and word backgrounds, bg-only so the syntax foreground shows through
 ---@diagnostic disable-next-line: undefined-doc-name
 ---@return table<string, vim.api.keyset.highlight>
-local function diff_bg_groups(p)
-    local base = bg_of({ "Normal" }, 0x14161b)
-    local line, cursor, word = 0.22, 0.36, 0.52 -- blend weights toward the vivid colour; tune to taste
-    -- staged hunks keep the same-hue deep diff but quieter, so they read as set-aside
-    -- yet still show what changed; well under the live weights so staged reads distinctly
-    -- dimmer; line/word stay paired so the word patch still pops
-    local staged_line, staged_word = 0.12, 0.34
+local function diff_bg_groups()
+    local tones = TONES[page_shade()]
+    local function add(tone)
+        return { bg = hsl(ADD_HUE, tone.add[1], tone.add[2]) }
+    end
+    local function delete(tone)
+        return { bg = hsl(DELETE_HUE, tone.delete[1], tone.delete[2]) }
+    end
     return {
-        differLineAdd = { bg = blend(p.green, base, line) },
-        differLineDelete = { bg = blend(p.red, base, line) },
-        -- the cursor line over an add/delete line: the same hue, well clear of the line
-        -- tint so it reads as the current line over text (not just past EOL) yet still as
-        -- added/removed; word spans stay a notch above so they show through
-        differCursorLineAdd = { bg = blend(p.green, base, cursor) },
-        differCursorLineDelete = { bg = blend(p.red, base, cursor) },
-        differWordAdd = { bg = blend(p.green, base, word) },
-        differWordDelete = { bg = blend(p.red, base, word) },
-        -- dimmed deep diff for staged hunks (same hue, quieter than the live tints)
-        differStagedLineAdd = { bg = blend(p.green, base, staged_line) },
-        differStagedLineDelete = { bg = blend(p.red, base, staged_line) },
-        differStagedWordAdd = { bg = blend(p.green, base, staged_word) },
-        differStagedWordDelete = { bg = blend(p.red, base, staged_word) },
+        differLineAdd = add(tones.line),
+        differLineDelete = delete(tones.line),
+        differCursorLineAdd = add(tones.cursor),
+        differCursorLineDelete = delete(tones.cursor),
+        differWordAdd = add(tones.word),
+        differWordDelete = delete(tones.word),
+        differStagedLineAdd = add(tones.staged_line),
+        differStagedLineDelete = delete(tones.staged_line),
+        differStagedWordAdd = add(tones.staged_word),
+        differStagedWordDelete = delete(tones.staged_word),
     }
 end
 
+-- each group as it read back after differ last set it. nvim drops the default flag on a
+-- 'background' change, so the flag can't tell a default from a user override
+---@type table<string, table>
+local applied = {}
+
+---@param name string
+---@return table
+local function read(name)
+    local hl = vim.api.nvim_get_hl(0, { name = name })
+    hl.default = nil
+    return hl
+end
+
+-- set one group unless the user owns it. a default never replaces a set group, and a
+-- 'background' change with no named colourscheme clears none, so differ's own needs `force`
+---@param name string
+---@param val table
+local function set_default(name, val)
+    local before = read(name)
+    local ours = vim.tbl_isempty(before) or vim.deep_equal(before, applied[name])
+    vim.api.nvim_set_hl(0, name, vim.tbl_extend("keep", { default = true, force = ours }, val))
+    applied[name] = ours and read(name) or nil
+end
+
 -- (re)define all default highlight groups. `default = true` keeps user overrides
--- authoritative; the ColorScheme autocmd (registered once by setup) re-resolves the
--- palette so it tracks theme changes
+-- authoritative; the autocmds registered once by setup re-resolve the palette so it
+-- tracks theme changes
 local function apply()
     local p = palette()
     local groups = vim.tbl_extend(
@@ -264,13 +341,13 @@ local function apply()
         {},
         LINKS,
         status_groups(p),
-        diff_bg_groups(p),
+        diff_bg_groups(),
         merge_groups(p),
         thread_groups(p),
         overview_groups(p)
     )
     for name, val in pairs(groups) do
-        vim.api.nvim_set_hl(0, name, vim.tbl_extend("keep", { default = true }, val))
+        set_default(name, val)
     end
 end
 
@@ -298,8 +375,11 @@ function M.setup()
     apply()
     if not registered then
         registered = true
-        vim.api.nvim_create_autocmd("ColorScheme", {
-            group = vim.api.nvim_create_augroup("differ.highlights", { clear = true }),
+        local group = vim.api.nvim_create_augroup("differ.highlights", { clear = true })
+        vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = apply })
+        vim.api.nvim_create_autocmd("OptionSet", {
+            group = group,
+            pattern = "background",
             callback = apply,
         })
         -- a colorscheme or a late option file can still turn it on, so a setup() during
@@ -307,7 +387,13 @@ function M.setup()
         if vim.v.vim_did_enter == 1 then
             check_termguicolors()
         else
-            vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = check_termguicolors })
+            vim.api.nvim_create_autocmd("VimEnter", {
+                once = true,
+                callback = function()
+                    apply() -- OptionSet doesn't fire during startup
+                    check_termguicolors()
+                end,
+            })
         end
     end
 end
