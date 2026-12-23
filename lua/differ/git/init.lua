@@ -1354,6 +1354,7 @@ function M.session_in_tab(tab)
         local session = { ---@type differ.git.TabSession
             root = pr.root,
             return_tab = pr.return_tab,
+            reopen = pr.reopen,
             close = require("differ.pr").end_session,
         }
         if not pr.root then

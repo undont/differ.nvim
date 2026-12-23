@@ -3,7 +3,7 @@
 
 local M = {}
 
--- how to bring a tab back: an OPENERS key and the options it takes
+-- how to bring a tab back: an OPENERS key, or "pr", and the options it takes
 ---@class differ.vim_session.Reopen
 ---@field open string
 ---@field opts table
@@ -32,6 +32,14 @@ local OPENERS = {
     end,
 }
 
+-- the session in `tab`, or the placeholder of a PR that isn't loaded
+---@param tab integer
+---@return differ.git.TabSession|nil
+local function session_in_tab(tab)
+    return require("differ.pr.placeholder").session_in_tab(tab)
+        or require("differ.git").session_in_tab(tab)
+end
+
 ---@param session differ.git.TabSession
 ---@return differ.vim_session.Reopen|nil
 local function reopen_of(session)
@@ -44,9 +52,8 @@ end
 -- the tabs hosting a differ session, as the session file will number them
 ---@return differ.vim_session.Tab[]
 local function describe_tabs()
-    local git = require("differ.git")
     if not vim.o.sessionoptions:find("tabpages", 1, true) then
-        local session = git.session_in_tab(vim.api.nvim_get_current_tabpage())
+        local session = session_in_tab(vim.api.nvim_get_current_tabpage())
         if not session then
             return {}
         end
@@ -54,7 +61,7 @@ local function describe_tabs()
     end
     local tabs = {}
     for number, tab in ipairs(vim.api.nvim_list_tabpages()) do
-        local session = git.session_in_tab(tab)
+        local session = session_in_tab(tab)
         if session then
             local entry = { tab = number, reopen = reopen_of(session) } ---@type differ.vim_session.Tab
             if session.return_tab and vim.api.nvim_tabpage_is_valid(session.return_tab) then
@@ -101,11 +108,10 @@ local function close_live()
     if vim.fn.win_gettype() == "autocmd" then
         return
     end
-    local git = require("differ.git")
     local current = vim.api.nvim_get_current_tabpage()
     local stay = current
     for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
-        local session = git.session_in_tab(tab)
+        local session = session_in_tab(tab)
         if session then
             if tab == current then
                 vim.cmd("tabnew")
@@ -114,6 +120,7 @@ local function close_live()
             session.close()
         end
     end
+    require("differ.pr.placeholder").drop()
     if vim.api.nvim_tabpage_is_valid(stay) then
         vim.api.nvim_set_current_tabpage(stay)
     end
@@ -138,6 +145,7 @@ end
 -- reduce a loaded placeholder tab to one empty window, dropping the empty buffers the
 -- session file named after differ's own
 ---@param tab integer
+---@return integer buf
 local function clear_placeholder(tab)
     vim.api.nvim_set_current_tabpage(tab)
     local bufs = vim.fn.tabpagebuflist()
@@ -153,6 +161,7 @@ local function clear_placeholder(tab)
             vim.api.nvim_buf_delete(buf, { force = true })
         end
     end
+    return blank
 end
 
 -- open what `reopen` describes from the current tab, returning its new tab
@@ -195,16 +204,23 @@ function M.restore(tabs)
         if entry.tab then
             placeholder = handles[entry.tab]
         end
-        clear_placeholder(placeholder)
-        local opened = entry.reopen and open_beside(entry.reopen, handles[entry.return_tab])
-        require("differ.util.tab").close_session(placeholder)
-        if focus == placeholder then
-            focus = opened or vim.api.nvim_get_current_tabpage()
+        local buf = clear_placeholder(placeholder)
+        local reopen, return_tab = entry.reopen, handles[entry.return_tab]
+        if reopen and reopen.open == "pr" then
+            require("differ.pr.placeholder").start(buf, reopen.opts, return_tab)
+        else
+            local opened = reopen and open_beside(reopen, return_tab)
+            require("differ.util.tab").close_session(placeholder)
+            if focus == placeholder then
+                focus = opened or vim.api.nvim_get_current_tabpage()
+            end
         end
     end
     if vim.api.nvim_tabpage_is_valid(focus) then
         vim.api.nvim_set_current_tabpage(focus)
     end
+    M.watch()
+    require("differ.pr.placeholder").watch()
 end
 
 return M

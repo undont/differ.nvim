@@ -22,6 +22,8 @@ function _G.state()
             entry.wins[#entry.wins + 1] = vim.fs.basename(vim.api.nvim_buf_get_name(buf))
         end
         table.sort(entry.wins)
+        entry.text = vim.api.nvim_buf_get_lines(
+            vim.api.nvim_win_get_buf(vim.api.nvim_tabpage_get_win(tab)), 0, 1, false)[1]
         local s = loaded and git.session_in_tab(tab)
         if s then
             entry.session = s.reopen and s.reopen() or "merge"
@@ -35,7 +37,44 @@ function _G.state()
             out.leftovers[#out.leftovers + 1] = name
         end
     end
+    out.calls = calls
     return out
+end
+]]
+
+-- a sidecar answering for acme/widget#7. `failing` maps a method to its error, `held`
+-- collects get_pr answers while it's a table, and `calls` counts requests by method
+local FAKE_SIDECAR = [[
+_G.failing, _G.calls = {}, {}
+local files = {}
+for _, name in ipairs({ "x.txt", "y.txt" }) do
+    files[#files + 1] = { path = name, status = "modified", viewed_state = "UNVIEWED" }
+end
+local results = {
+    get_pr = { title = "widget", base_sha = "aaa", head_sha = "bbb", state = "open", files = files },
+    get_file_versions = { base = { content = "one\n" }, head = { content = "two\n" } },
+}
+require("differ.sidecar").request = function(method, _, cb)
+    calls[method] = (calls[method] or 0) + 1
+    local function answer()
+        if failing[method] then
+            return cb(failing[method])
+        end
+        cb(nil, results[method] or {})
+    end
+    if held and method == "get_pr" then
+        held[#held + 1] = answer
+    else
+        vim.schedule(answer)
+    end
+end
+function _G.open_pr(land)
+    require("differ.pr").open({
+        number = 7,
+        coords = { owner = "acme", repo = "widget" },
+        land = land,
+    })
+    vim.wait(50)
 end
 ]]
 
@@ -45,13 +84,17 @@ local function lua_file(text)
     return path
 end
 
--- run nvim with `args`, then `body`; returns the state() it finished in
-local function child(cwd, args, body, without_differ)
+-- run nvim with `args`, then `body`; returns the state() it finished in. `opts.before`
+-- runs ahead of `args`
+local function child(cwd, args, body, opts)
+    opts = opts or {}
     local out = vim.fn.tempname()
     local cmd =
         { vim.v.progpath, "--clean", "--headless", "--cmd", "luafile " .. lua_file(PRELUDE) }
-    if not without_differ then
+    if not opts.without_differ then
         vim.list_extend(cmd, { "--cmd", "set rtp^=" .. vim.fn.fnameescape(plugin_root) })
+        local before = FAKE_SIDECAR .. (opts.before or "")
+        vim.list_extend(cmd, { "--cmd", "luafile " .. lua_file(before) })
     end
     vim.list_extend(cmd, args)
     local tail = body
@@ -72,8 +115,8 @@ local function save(root, body)
     return path
 end
 
-local function load(path, body)
-    return child(plugin_root, { "-S", path }, body or "")
+local function load(path, body, before)
+    return child(plugin_root, { "-S", path }, body or "", { before = before })
 end
 
 -- three committed files, two of them modified, on a branch one commit ahead of main
@@ -267,7 +310,7 @@ describe("vim session restore", function()
 
     it("loads without differ installed", function()
         local path = save(repo(), ex("edit a.txt", "Differ", "tabfirst"))
-        local got = child(plugin_root, { "-S", path }, "", true)
+        local got = child(plugin_root, { "-S", path }, "", { without_differ = true })
         assert.are.equal(2, #got.tabs)
         assert.are.same({ "a.txt" }, got.tabs[1].wins)
         assert.are.same({}, got.notes)
@@ -297,6 +340,151 @@ describe("vim session restore", function()
             ]]):format(path)
         )
         assert.are.equal(1, appended(path))
+    end)
+
+    describe("with a pull request", function()
+        local WAITING = "acme/widget#7 isn't loaded yet"
+        local HOLD = "_G.held = {}\n"
+        local RELEASE = "for _, answer in ipairs(held) do answer() end\nheld = {}\nvim.wait(50)\n"
+        local LOADED = "vim.wait(50)\n"
+
+        -- a session with a.txt, the PR, then c.txt, focused on tab `focus`
+        local function save_pr(land, focus, select)
+            local body = ex("edit a.txt", "tabnew c.txt", "tabfirst")
+                .. ("open_pr(%q)\n"):format(land)
+            if select then
+                body = body
+                    .. ('require("differ.panel").current():goto_path(%q, true)\n'):format(select)
+                    .. LOADED
+            end
+            return save(repo(), body .. ex("tabnext " .. focus))
+        end
+
+        it("reopens the overview in place", function()
+            local got = load(save_pr("overview", 2), LOADED)
+            assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
+            assert.are.equal(2, got.current)
+            assert.are.same({ "overview" }, got.tabs[2].wins)
+            assert.are.equal("overview", got.tabs[2].session.opts.land)
+            assert.are.same({}, got.notes)
+        end)
+
+        it("reopens the files on the selected one", function()
+            local got = load(save_pr("files", 2, "y.txt"), LOADED)
+            assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
+            local opts = got.tabs[2].session.opts
+            assert.are.same({ "files", "y.txt" }, { opts.land, opts.select })
+            assert.are.equal(2, #got.tabs[2].wins)
+            assert.is_nil(got.calls.start_review)
+            assert.is_nil(got.calls.submit_review)
+        end)
+
+        it("fetches nothing until its tab is entered", function()
+            local path = save_pr("files", 1, "y.txt")
+            local got = load(path, LOADED)
+            assert.are.same({}, got.calls)
+            assert.are.equal(1, got.current)
+            assert.are.equal(WAITING, got.tabs[2].text)
+
+            got = load(path, ex("tabnext 2") .. LOADED)
+            assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
+            assert.are.equal("y.txt", got.tabs[2].session.opts.select)
+            assert.are.equal(2, got.current)
+        end)
+
+        it("drops an answer that lands after its tab is left, and fetches on return", function()
+            local path = save_pr("overview", 2)
+            local left = ex("tabnext 1") .. RELEASE
+            local got = load(path, left, HOLD)
+            assert.are.same({ "a.txt", "", "c.txt" }, layout(got))
+            assert.are.equal(1, got.current)
+            assert.are.equal(WAITING, got.tabs[2].text)
+
+            got = load(path, left .. ex("tabnext 2") .. RELEASE, HOLD)
+            assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
+            assert.are.equal(2, got.calls.get_pr)
+        end)
+
+        it("follows a placeholder that was moved, and forgets one that was closed", function()
+            local path = save_pr("overview", 2)
+            local got = load(path, ex("tabmove $") .. RELEASE, HOLD)
+            assert.are.same({ "a.txt", "c.txt", "pr" }, layout(got))
+
+            got = load(path, ex("tabclose") .. RELEASE, HOLD)
+            assert.are.same({ "a.txt", "c.txt" }, layout(got))
+        end)
+
+        it("keeps a file opened beside the placeholder", function()
+            local got = load(save_pr("overview", 2), ex("vsplit b.txt") .. RELEASE, HOLD)
+            assert.are.same({ "a.txt", "b.txt", "pr", "c.txt" }, layout(got))
+        end)
+
+        it("shows why it couldn't reopen, once", function()
+            for method, land in pairs({ get_pr = "files", get_timeline = "overview" }) do
+                local err = '{ code = "internal", message = "sidecar unavailable\\nlog line" }'
+                local got = load(
+                    save_pr(land, 2),
+                    LOADED .. ex("tabnext 1", "tabnext 2") .. LOADED,
+                    ("failing.%s = %s"):format(method, err)
+                )
+                assert.are.equal(3, #got.tabs)
+                assert.are.equal(
+                    "couldn't reopen acme/widget#7: sidecar unavailable",
+                    got.tabs[2].text
+                )
+                assert.are.equal(1, got.calls[method])
+                assert.are.same({}, got.notes)
+            end
+        end)
+
+        it("reopens beside a local diff", function()
+            local body = ex("edit a.txt") .. 'open_pr("overview")\n' .. ex("tabfirst", "Differ")
+            local got = load(save(repo(), body), ex("tablast") .. LOADED)
+            assert.are.same({ "a.txt", "panel", "pr" }, layout(got))
+        end)
+
+        it("opens on the overview over a live local diff, then on the saved file", function()
+            local path = save_pr("files", 1, "y.txt")
+            local over_diff = ex("Differ", "tabnext 3") .. LOADED
+            local got = load(path, over_diff)
+            assert.are.same({ "a.txt", "panel", "pr", "c.txt" }, layout(got))
+            assert.are.equal("overview", got.tabs[3].session.opts.land)
+
+            got = load(path, over_diff .. 'require("differ.pr").view()\n' .. LOADED)
+            local opts = got.tabs[3].session.opts
+            assert.are.same({ "files", "y.txt" }, { opts.land, opts.select })
+        end)
+
+        it("gives way to a PR opened by hand", function()
+            local got = load(save_pr("overview", 1), 'open_pr("files")\n')
+            assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
+            assert.are.equal("files", got.tabs[2].session.opts.land)
+        end)
+
+        it("saves the same PR again while it waits, loads or has failed", function()
+            local fail = 'failing.get_pr = { code = "network", message = "offline" }'
+            for _, case in ipairs({
+                { focus = 1, before = "" },
+                { focus = 2, before = HOLD },
+                { focus = 2, before = fail },
+            }) do
+                local path = save_pr("files", case.focus, "y.txt")
+                load(path, LOADED .. ("vim.cmd('mksession! ' .. %q)"):format(path), case.before)
+                local got = load(path, ex("tabnext 2") .. LOADED)
+                assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
+                local opts = got.tabs[2].session.opts
+                assert.are.same({ "files", "y.txt" }, { opts.land, opts.select })
+            end
+        end)
+
+        it("is dropped when another session loads", function()
+            local plain = save(repo(), ex("edit c.txt", "tabnew b.txt"))
+            for _, focus in ipairs({ 1, 2 }) do
+                local got =
+                    load(save_pr("overview", focus), ex("source " .. plain) .. RELEASE, HOLD)
+                assert.are.same({ "c.txt", "b.txt" }, layout(got))
+            end
+        end)
     end)
 
     describe("over a live differ session", function()
