@@ -20,6 +20,7 @@ function M.open_session()
         vim.api.nvim_win_set_buf(0, scratch)
     end
     require("differ.git").watch_session_tabs()
+    require("differ.vim_session").watch()
     return return_tab, vim.api.nvim_get_current_tabpage()
 end
 

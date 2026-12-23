@@ -246,11 +246,7 @@ end
 function M.log(arg)
     local on_disk = require("differ.util.fs").on_disk
     if arg == "base" then
-        local base = require("differ.git").resolve_base()
-        if not base then
-            return
-        end
-        return require("differ.git").range_history({ range = base .. "...HEAD" })
+        return require("differ.git").base_history({})
     end
     if arg and arg ~= "" and not on_disk(vim.fn.fnamemodify(arg, ":p")) then
         return require("differ.git").range_history({ range = arg })
@@ -384,15 +380,7 @@ function M.dispatch(fargs)
         return require("differ.merge").open({})
     end
     if fargs[1] == "base" then
-        local base = require("differ.git").resolve_base()
-        if not base then
-            return
-        end
-        return require("differ.git").panel({
-            rev = base .. "...",
-            open_first = true,
-            supersede = true,
-        })
+        return require("differ.git").base_panel({ open_first = true, supersede = true })
     end
     -- `:Differ <rev>` is idempotent: re-running it over a live session opens the new diff
     -- and closes the previous one (supersede). a bare `:Differ` over a live session just

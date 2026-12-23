@@ -73,7 +73,7 @@ describe("command base shortcut", function()
         end
         command.log("base")
         git.resolve_base, git.range_history = saved_base, saved_range
-        assert.are.same({ range = "origin/main...HEAD" }, got)
+        assert.are.same({ range = "origin/main...HEAD", base = true }, got)
     end)
 
     it("bare base opens the panel over <base>... (branch vs trunk)", function()
@@ -89,7 +89,10 @@ describe("command base shortcut", function()
         command.dispatch({ "base" })
         git.resolve_base, git.panel = saved_base, saved_panel
         -- supersede: re-running over a live session reopens (idempotent), like :Differ <rev>
-        assert.are.same({ rev = "origin/main...", open_first = true, supersede = true }, got)
+        assert.are.same(
+            { rev = "origin/main...", base = true, open_first = true, supersede = true },
+            got
+        )
     end)
 
     it("does nothing when no base resolves", function()

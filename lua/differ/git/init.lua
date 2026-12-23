@@ -1321,6 +1321,7 @@ end
 ---@field refusal string|nil
 ---@field return_tab integer|nil
 ---@field close fun()|nil  ends the session; nil where navigating away doesn't carry out
+---@field reopen (fun(): differ.vim_session.Reopen)|nil  nil for a session a vim session can't restore
 
 ---@param owner differ.Panel|differ.History
 ---@return differ.git.TabSession
@@ -1328,6 +1329,7 @@ local function owned_session(owner)
     return {
         root = owner.root,
         return_tab = owner.return_tab,
+        reopen = owner.reopen,
         close = function()
             owner:close()
         end,
@@ -1338,7 +1340,7 @@ end
 -- in another tab never counts. `tab` may be a closed tab's handle
 ---@param tab integer
 ---@return differ.git.TabSession|nil
-local function session_in_tab(tab)
+function M.session_in_tab(tab)
     local merge = require("differ.merge").current()
     if merge and merge.session_tab == tab then
         return {
@@ -1383,7 +1385,7 @@ function M.target_root()
         end
         return root
     end
-    local session = session_in_tab(vim.api.nvim_get_current_tabpage())
+    local session = M.session_in_tab(vim.api.nvim_get_current_tabpage())
     if session and not session.root then
         return nil, session.refusal
     end
@@ -1445,9 +1447,10 @@ end
 
 -- repo root + resolved base for the `base` shortcut, notifying on failure. returns
 -- the base ref the caller suffixes (`...HEAD` for log, `...` for diff), or nil
+---@param root? string  -- else the repo a command acts on
 ---@return string|nil
-function M.resolve_base()
-    local root = M.target_root_or_warn()
+function M.resolve_base(root)
+    root = root or M.target_root_or_warn()
     if not root then
         return nil
     end
@@ -1490,6 +1493,8 @@ end
 ---@field supersede? boolean  -- close a live session and reopen (`:Differ <rev>` idempotency)
 ---@field toggle? boolean  -- `:Differ panel`: hide/show the live sidebar in place
 ---@field root? string  -- the repo to open, else the current file's or cwd's
+---@field base? boolean  -- `rev` was expanded from the base branch (M.base_panel)
+---@field select? string  -- repo-relative file `open_first` opens when it's listed
 ---@param opts differ.git.PanelOpts
 ---@return differ.Panel|nil
 function M.panel(opts)
@@ -2397,14 +2402,31 @@ function M.panel(opts)
     panel.return_tab = return_tab
     panel.session_tab = session_tab
     panel.root = root
+    panel.reopen = function()
+        local reopen = {
+            root = root,
+            position = opts.position,
+            listing = opts.listing,
+            height = opts.height,
+            width = opts.width,
+            open_first = true,
+            select = panel.selected_key,
+        }
+        if opts.base then
+            return { open = "base_panel", opts = reopen }
+        end
+        reopen.rev = args
+        return { open = "panel", opts = reopen }
+    end
     if kept_empty then
         blank_window(panel.origin_win, commit_map(root, diff_keys.commit))
     elseif opts.open_first then
         -- land on the file (and line) :Differ was run from when it's in the change
         -- set, else the first file with unstaged work (skipping the Staged section);
         -- leave the cursor in the diff, not the panel
-        local on_origin = origin_rel and panel:focus_file(origin_rel)
-        if not on_origin then
+        local on_select = opts.select and panel:focus_file(opts.select)
+        local on_origin = not on_select and origin_rel and panel:focus_file(origin_rel)
+        if not (on_select or on_origin) then
             panel:focus_first_unstaged()
         end
         -- a stale row refreshes out of the list on its failed open: step on to the next
@@ -2434,6 +2456,17 @@ function M.panel(opts)
     end
     first_open_reads = nil
     return panel
+end
+
+-- the panel over the whole branch vs its base, uncommitted changes included
+---@param opts differ.git.PanelOpts
+---@return differ.Panel|nil
+function M.base_panel(opts)
+    local base = M.resolve_base(opts.root)
+    if not base then
+        return nil
+    end
+    return M.panel(vim.tbl_extend("force", opts, { rev = base .. "...", base = true }))
 end
 
 -- close any live local session (panel or history) so a fresh history opener supersedes it
@@ -2473,6 +2506,8 @@ end
 ---@class differ.git.HistoryOpts
 ---@field path? string
 ---@field position? string
+---@field select? differ.history.Selection  -- opens here, else on the newest commit
+---@param opts differ.git.HistoryOpts
 ---@return differ.History|nil
 function M.history(opts)
     local History = require("differ.history")
@@ -2539,6 +2574,7 @@ function M.history(opts)
         keymaps = cfg.keymaps.history --[[@as differ.KeymapSet]],
         relative_dates = cfg.relative_dates,
         position = opts.position or hist_cfg.position,
+        select = opts.select,
         height = hist_cfg.height,
         width = hist_cfg.width,
         commit_details = function(commit)
@@ -2580,6 +2616,12 @@ function M.history(opts)
     history.return_tab = return_tab
     history.session_tab = session_tab
     history.root = root
+    history.reopen = function()
+        return {
+            open = "history",
+            opts = { path = file, position = opts.position, select = history:selection() },
+        }
+    end
     return history
 end
 
@@ -2590,13 +2632,17 @@ end
 ---@class differ.git.RangeHistoryOpts
 ---@field range? string
 ---@field position? string
+---@field root? string  -- the repo to open, else the one a command acts on
+---@field base? boolean  -- `range` was expanded from the base branch (M.base_history)
+---@field select? differ.history.Selection  -- opens here, else on the newest commit
+---@param opts differ.git.RangeHistoryOpts
 ---@return differ.History|nil
 function M.range_history(opts)
     local History = require("differ.history")
     -- re-running `:Differ log <range>` over any live local session supersedes it (mirrors
     -- `:Differ <rev>`'s panel idempotency): close a live panel (`:Differ base`/`<rev>`) or
     -- history, then open the new one, so we never stack a second session in its own tab
-    local root = M.target_root_or_warn()
+    local root = opts.root or M.target_root_or_warn()
     if not root then
         return
     end
@@ -2627,6 +2673,7 @@ function M.range_history(opts)
         keymaps = cfg.keymaps.history --[[@as differ.KeymapSet]],
         relative_dates = cfg.relative_dates,
         position = opts.position or hist_cfg.position,
+        select = opts.select,
         height = hist_cfg.height,
         width = hist_cfg.width,
         commit_details = function(commit)
@@ -2666,7 +2713,28 @@ function M.range_history(opts)
     history.return_tab = return_tab
     history.session_tab = session_tab
     history.root = root
+    history.reopen = function()
+        local reopen = { root = root, position = opts.position, select = history:selection() }
+        if opts.base then
+            return { open = "base_history", opts = reopen }
+        end
+        reopen.range = range
+        return { open = "range_history", opts = reopen }
+    end
     return history
+end
+
+-- the range history of the branch's own commits, from its base to HEAD
+---@param opts differ.git.RangeHistoryOpts
+---@return differ.History|nil
+function M.base_history(opts)
+    local base = M.resolve_base(opts.root)
+    if not base then
+        return nil
+    end
+    return M.range_history(
+        vim.tbl_extend("force", opts, { range = base .. "...HEAD", base = true })
+    )
 end
 
 -- end the session when another buffer is swapped into `win` in place of `buf` (a picker,
@@ -2774,7 +2842,7 @@ end
 ---@param tab integer
 ---@return boolean
 local function in_git_dir(buf, tab)
-    local session = session_in_tab(tab)
+    local session = M.session_in_tab(tab)
     if not (session and session.root) then
         return false
     end
@@ -2832,7 +2900,7 @@ end
 ---@param tab integer|nil  the session's tab, the current one when nil
 function M.navigate_away(repurposed, fallback_view, tab)
     tab = tab or vim.api.nvim_get_current_tabpage()
-    local session = session_in_tab(tab)
+    local session = M.session_in_tab(tab)
     if not (session and session.close) then
         -- the _discard guard leaves the navigated window in place, so there's nothing
         -- to carry out
