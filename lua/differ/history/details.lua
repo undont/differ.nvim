@@ -1,6 +1,7 @@
 -- the commit details float: the full header, the whole message and a stat of every
 -- changed file. `build` is pure; `open` needs the nvim API
 
+local highlights = require("differ.ui.highlights")
 local text = require("differ.util.text")
 
 local M = {}
@@ -11,17 +12,6 @@ local BORDER = 2 -- both sides
 
 local HEADING = "differHistoryHeading"
 local DIM = "differPanelHelp"
-
--- file-row status letter colours (mirrors the file panel's palette)
----@type table<string, string>
-M.STATUS_HL = {
-    A = "differPanelAdd",
-    M = "differPanelModify",
-    D = "differPanelDelete",
-    R = "differPanelRename",
-    C = "differPanelRename",
-    T = "differPanelModify",
-}
 
 ---@alias differ.history.Segment { [1]: string, [2]: string|nil } -- text, highlight group
 
@@ -120,7 +110,7 @@ local function stat_rows(files, width, max)
         local cell = cells[i]
         local gap = math.max(path_width - cell.width, 0) + 2
         rows[#rows + 1] = {
-            { entry.status, M.STATUS_HL[entry.status] or "differPanelModify" },
+            { entry.status, highlights.STATUS[entry.status] or "differPanelModify" },
             { " " .. cell.label .. (" "):rep(gap) },
             counts(entry.additions, entry.deletions),
         }

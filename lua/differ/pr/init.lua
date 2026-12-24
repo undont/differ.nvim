@@ -96,7 +96,7 @@ local function local_root(coords)
 end
 
 -- github's file-status words -> the single-letter codes the panel keys highlights on
--- (panel/init.lua STATUS_HL). the sidecar forwards the REST status verbatim, so the
+-- (ui/highlights.lua STATUS). the sidecar forwards the REST status verbatim, so the
 -- translation lives here
 ---@type table<string, string>
 local STATUS = {

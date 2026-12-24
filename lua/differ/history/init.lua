@@ -12,6 +12,7 @@ local ensure_origin = require("differ.util.win").ensure_origin
 local date_util = require("differ.util.date")
 local bind = require("differ.util.keymap").bind
 local details = require("differ.history.details")
+local highlights = require("differ.ui.highlights")
 
 local ns = vim.api.nvim_create_namespace("differ.history")
 local CTRL_D = vim.api.nvim_replace_termcodes("<C-d>", true, false, true)
@@ -269,7 +270,7 @@ local function build_file(entry)
         col = col + #text
     end
     spans[#spans + 1] =
-        { col, col + #entry.status, details.STATUS_HL[entry.status] or "differPanelModify" }
+        { col, col + #entry.status, highlights.STATUS[entry.status] or "differPanelModify" }
     emit(entry.status)
     emit(" ")
     emit(entry.path)
@@ -821,7 +822,7 @@ end
 ---@param keep_focus boolean|nil  -- leave focus in the diff window (default true)
 ---@return differ.History
 function History:open(keep_focus)
-    require("differ.ui.highlights").ensure() -- the commit rows paint before any diff opens
+    highlights.ensure() -- the commit rows paint before any diff opens
     self.origin_win = vim.api.nvim_get_current_win()
     self:_open_window()
     current = self
