@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `K` in the history panel now shows the whole commit: subject, author and email, full date, hash, merge parents, refs, message, and every changed file with its counts. Long lines wrap, and a commit too tall for the float scrolls, with the cursor's line and the total in the border
+- New highlight group `differHistoryHeading`, for the subject and the totals in that float
+- `g?` no longer closes the commit details float; `q` and `<Esc>` do
+
+### Fixed
+
+- In a range history, a commit whose files couldn't be listed stayed empty for the rest of the session; expanding it again now retries
+
+## [0.2.55] — 2026-12-23
+
+### Changed
+
 - Diff backgrounds are now set green and red tones for light or dark text, instead of a blend of the theme's git colours, so comments and other dim text are easier to read on changed words
 
 ### Fixed

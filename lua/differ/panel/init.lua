@@ -12,6 +12,7 @@ local set_wo = require("differ.util.win").set_local
 local no_columns = require("differ.util.win").no_columns
 local ensure_origin = require("differ.util.win").ensure_origin
 local bind = require("differ.util.keymap").bind
+local highlights = require("differ.ui.highlights")
 
 local ns = vim.api.nvim_create_namespace("differ.panel")
 local CTRL_D = vim.api.nvim_replace_termcodes("<C-d>", true, false, true)
@@ -47,17 +48,6 @@ local function devicon_provider()
         return devicons.get_icon(name, ext, { default = true })
     end
 end
-
----@type table<string, string>
-local STATUS_HL = {
-    A = "differPanelAdd",
-    M = "differPanelModify",
-    D = "differPanelDelete",
-    R = "differPanelRename",
-    C = "differPanelRename",
-    U = "differPanelUnmerged",
-    ["?"] = "differPanelUntracked",
-}
 
 -- rows painted from column 0 to the line's end, or to the operation row's verb_end
 ---@type table<string, string>
@@ -483,7 +473,7 @@ function Panel:_highlight()
                 { end_col = eol, hl_group = "differPanelDir" }
             )
         elseif m.kind == "file" then
-            local hl = STATUS_HL[m.status]
+            local hl = highlights.STATUS[m.status]
             if hl then
                 vim.api.nvim_buf_set_extmark(
                     self.bufnr,
@@ -1672,7 +1662,7 @@ end
 -- open the panel in its position and focus it
 ---@return differ.Panel
 function Panel:open()
-    require("differ.ui.highlights").ensure()
+    highlights.ensure()
     self.origin_win = vim.api.nvim_get_current_win()
     self:_open_window()
     self:render()

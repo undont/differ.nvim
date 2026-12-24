@@ -11,6 +11,8 @@ local no_columns = require("differ.util.win").no_columns
 local ensure_origin = require("differ.util.win").ensure_origin
 local date_util = require("differ.util.date")
 local bind = require("differ.util.keymap").bind
+local details = require("differ.history.details")
+local highlights = require("differ.ui.highlights")
 
 local ns = vim.api.nvim_create_namespace("differ.history")
 local CTRL_D = vim.api.nvim_replace_termcodes("<C-d>", true, false, true)
@@ -18,17 +20,6 @@ local CTRL_U = vim.api.nvim_replace_termcodes("<C-u>", true, false, true)
 
 local HEADER_LINES = 2 -- path/range + the "Help: g?" hint, before the commit rows
 local AUTHOR_MAX = 18 -- cap the author column so a long name can't shove subjects off-screen
-
--- file-row status letter colours (mirrors the file panel's palette)
----@type table<string, string>
-local STATUS_HL = {
-    A = "differPanelAdd",
-    M = "differPanelModify",
-    D = "differPanelDelete",
-    R = "differPanelRename",
-    C = "differPanelRename",
-    T = "differPanelModify",
-}
 
 ---@type differ.History|nil -- the live history panel, for the runtime API
 local current = nil
@@ -52,11 +43,11 @@ local current = nil
 ---@field index integer            -- selected commit
 ---@field file_index integer|nil   -- selected file within the commit (range mode)
 ---@field expanded table<string, boolean> -- per-sha fold state (range mode)
----@field files table<string, differ.FileEntry[]> -- per-sha lazy file cache (range)
+---@field files table<string, differ.FileEntry[]> -- per-sha lazy file cache
 ---@field on_select fun(commit: differ.git.Commit)|nil   -- file mode
----@field expand fun(commit: differ.git.Commit): differ.FileEntry[]|nil -- range mode
+---@field expand fun(commit: differ.git.Commit): differ.FileEntry[]|nil -- the commit's files, nil on a failed read
 ---@field on_file fun(commit: differ.git.Commit, entry: differ.FileEntry)|nil -- range mode
----@field commit_message fun(commit: differ.git.Commit): string|nil -- full message for the details float
+---@field commit_details fun(commit: differ.git.Commit): differ.git.CommitDetails|nil -- for the details float
 ---@field on_close fun()|nil
 ---@field path string              -- file path (file mode) or range (range mode), for the header
 ---@field keymaps table<string, string|string[]|false>
@@ -73,9 +64,9 @@ History.__index = History
 ---@field commits differ.git.Commit[]
 ---@field mode? "file"|"range"
 ---@field on_select? fun(commit: differ.git.Commit)
----@field expand? fun(commit: differ.git.Commit): differ.FileEntry[]
+---@field expand? fun(commit: differ.git.Commit): differ.FileEntry[]|nil -- the commit's files, nil on a failed read
 ---@field on_file? fun(commit: differ.git.Commit, entry: differ.FileEntry)
----@field commit_message? fun(commit: differ.git.Commit): string|nil -- full message for the details float
+---@field commit_details? fun(commit: differ.git.Commit): differ.git.CommitDetails|nil -- for the details float
 ---@field on_close? fun()
 ---@field path string
 ---@field keymaps? table<string, string|string[]|false> -- resolved history action -> lhs
@@ -109,7 +100,7 @@ function History.new(opts)
         on_select = opts.on_select,
         expand = opts.expand,
         on_file = opts.on_file,
-        commit_message = opts.commit_message,
+        commit_details = opts.commit_details,
         on_close = opts.on_close,
         path = opts.path,
         keymaps = vim.tbl_extend(
@@ -278,7 +269,8 @@ local function build_file(entry)
         parts[#parts + 1] = text
         col = col + #text
     end
-    spans[#spans + 1] = { col, col + #entry.status, STATUS_HL[entry.status] or "differPanelModify" }
+    spans[#spans + 1] =
+        { col, col + #entry.status, highlights.STATUS[entry.status] or "differPanelModify" }
     emit(entry.status)
     emit(" ")
     emit(entry.path)
@@ -302,18 +294,22 @@ end
 ---@param ci integer
 ---@param v boolean
 function History:_set_expanded(ci, v)
+    if v then
+        self:_files(ci)
+    end
     self.expanded[self.commits[ci].sha] = v or nil
 end
 
--- the (lazily loaded, cached) file list for commit `ci` (range mode)
+-- the (lazily loaded, cached) file list for commit `ci`. a failed listing reads as
+-- empty and isn't cached
 ---@param ci integer
 ---@return differ.FileEntry[]
 function History:_files(ci)
-    local sha = self.commits[ci].sha
-    if not self.files[sha] then
-        self.files[sha] = (self.expand and self.expand(self.commits[ci])) or {}
+    local commit = self.commits[ci]
+    if not self.files[commit.sha] and self.expand then
+        self.files[commit.sha] = self.expand(commit)
     end
-    return self.files[sha]
+    return self.files[commit.sha] or {}
 end
 
 -- repaint the buffer and rebuild the line meta: a two-line header then one row per
@@ -384,7 +380,8 @@ function History:render()
     for ci, cell in ipairs(cells) do
         push_commit(ci, cell)
         if self.mode == "range" and self:_is_expanded(ci) then
-            for fi, entry in ipairs(self:_files(ci)) do
+            -- the cache alone: a read here would repeat a failed listing's notice each repaint
+            for fi, entry in ipairs(self.files[self.commits[ci].sha] or {}) do
                 local fbody, fspans = build_file(entry)
                 shift(fspans, 4)
                 push("    " .. fbody, { kind = "file", ci = ci, fi = fi, entry = entry }, fspans)
@@ -474,8 +471,8 @@ end
 ---@param keep_focus boolean|nil
 function History:_open_file(ci, fi, keep_focus)
     self:_set_expanded(ci, true)
-    local files = self:_files(ci)
-    if #files == 0 then
+    local files = self.files[self.commits[ci].sha]
+    if not files or #files == 0 then
         return
     end
     fi = math.max(1, math.min(fi, #files))
@@ -594,7 +591,7 @@ function History:step(direction, keep_focus)
     end
 
     local ci = self.index
-    local fi = (self.file_index or 1) + (fwd and 1 or -1)
+    local fi = (self.file_index or 0) + (fwd and 1 or -1)
     if fi >= 1 and fi <= #self:_files(ci) then
         self:_open_file(ci, fi, keep_focus)
         return true
@@ -624,7 +621,7 @@ function History:step_within_commit(direction, keep_focus)
     if self.mode ~= "range" then
         return false
     end
-    local fi = (self.file_index or 1) + (direction == "next" and 1 or -1)
+    local fi = (self.file_index or 0) + (direction == "next" and 1 or -1)
     if fi < 1 or fi > #self:_files(self.index) then
         return false
     end
@@ -706,27 +703,15 @@ function History:show_help()
     help.show(help.lines(rows), { title = " Differ: history " })
 end
 
--- K: float the full commit message (subject + body) plus author/date for the commit
--- under the cursor, so a subject the narrow list clipped is still fully readable.
--- dismissed with q / <Esc>
+-- K: float the full header, message and file stat of the commit under the cursor
 function History:show_details()
     local m = self:_cursor_meta()
     if not m then
         return
     end
-    local c = self.commits[m.ci]
-    local lines = {
-        (" %s  %s  %s"):format(c.short, c.author, date_util.format(c.epoch, { relative = false })),
-    }
-    if c.refs and c.refs ~= "" then
-        lines[#lines + 1] = " " .. c.refs
-    end
-    lines[#lines + 1] = ""
-    local msg = (self.commit_message and self.commit_message(c)) or c.subject
-    for _, l in ipairs(vim.split(msg, "\n", { plain = true })) do
-        lines[#lines + 1] = " " .. l
-    end
-    require("differ.ui.help").show(lines, { title = " Differ: commit " })
+    local commit = self.commits[m.ci]
+    local read = self.commit_details and self.commit_details(commit)
+    details.open(commit, read, self:_files(m.ci))
 end
 
 -- window appearance + buffer-local keymaps
@@ -837,14 +822,16 @@ end
 ---@param keep_focus boolean|nil  -- leave focus in the diff window (default true)
 ---@return differ.History
 function History:open(keep_focus)
-    require("differ.ui.highlights").ensure() -- the commit rows paint before any diff opens
+    highlights.ensure() -- the commit rows paint before any diff opens
     self.origin_win = vim.api.nvim_get_current_win()
     self:_open_window()
     current = self
     if self.mode == "range" then
         self:_set_expanded(1, true)
         self:render()
-        self:_open_file(1, 1, keep_focus ~= false)
+        if self.files[self.commits[1].sha] then
+            self:_open_file(1, 1, keep_focus ~= false)
+        end
     else
         self:render()
         self:_move_cursor(self:_commit_line(1))

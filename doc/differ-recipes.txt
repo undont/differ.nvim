@@ -173,6 +173,9 @@ FILE HISTORY                    *differ-recipes-highlight-groups-file-history*
 
   differHistoryRef                    the ref decoration in branch-range
                                       mode (links Special)
+
+  differHistoryHeading                the subject and the stat totals in
+                                      the commit details float (bold)
   -----------------------------------------------------------------------
 
 REVIEW THREADS                *differ-recipes-highlight-groups-review-threads*

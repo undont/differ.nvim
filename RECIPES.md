@@ -89,6 +89,7 @@ Every group is defined with `default = true`, so a `:highlight` of your own wins
 |---|---|
 | `differHistoryAuthor` | the author column on a commit row (links `Identifier`) |
 | `differHistoryRef` | the ref decoration in branch-range mode (links `Special`) |
+| `differHistoryHeading` | the subject and the stat totals in the commit details float (bold) |
 
 ### Review threads
 

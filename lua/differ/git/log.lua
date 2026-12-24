@@ -102,4 +102,44 @@ function M.parse_log(out)
     return commits
 end
 
+---@class differ.git.CommitDetails
+---@field author string
+---@field email string
+---@field date string       -- author date in the author's own timezone
+---@field parents string[]  -- abbreviated hashes, first parent first; empty for a root commit
+---@field message string    -- subject and body
+
+-- `--date=default` overrides the user's log.date
+---@param sha string
+---@return string[]
+function M.details_args(sha)
+    local fmt = "--format=%an%x1f%ae%x1f%ad%x1f%p%x1f%B"
+    return { "show", "-s", "--no-show-signature", "--date=default", fmt, sha }
+end
+
+-- "Wed Dec 23 22:42:20 2026 +0000" as "Wed 23 Dec 2026 22:42:20 +0000". git's
+-- `--date=format:` can't be used for this: it translates the names to the user's locale
+---@param date string
+---@return string
+local function day_first(date)
+    return (date:gsub("^(%a+) (%a+) (%d+) (%S+) (%d+)", "%1 %3 %2 %5 %4"))
+end
+
+---@param out string -- output of the details_args call
+---@return differ.git.CommitDetails|nil
+function M.parse_details(out)
+    local author, email, date, parents, message =
+        out:match("^([^\31]*)\31([^\31]*)\31([^\31]*)\31([^\31]*)\31(.*)$")
+    if not author then
+        return nil
+    end
+    return {
+        author = author,
+        email = email,
+        date = day_first(date),
+        parents = parents == "" and {} or split_on(parents, " "),
+        message = (message:gsub("%s+$", "")),
+    }
+end
+
 return M

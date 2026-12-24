@@ -151,6 +151,56 @@ describe(":Differ log <range> (branch-range history)", function()
         h:close()
     end)
 
+    it("reports a failed listing once, and lists the files on the next expand", function()
+        local root = repo_with_branch()
+        vim.cmd.edit(root .. "/a.lua")
+        local listing = function(args)
+            return vim.tbl_contains(args, "--name-status")
+        end
+        local function listing_notices()
+            return #vim.tbl_filter(function(n)
+                return n.msg:find("couldn't list [%x]+'s files") ~= nil
+            end, _G.notifs)
+        end
+        _G.notifs = {}
+        local h
+        require("test.nvim.git.helpers").failing_git(listing, "fatal: stub", function()
+            git_src.range_history({ range = "main..HEAD" })
+            h = History.current()
+            h:render()
+        end)
+        local notices = listing_notices()
+        h:step("next") -- nothing opened yet, so the first file is next
+        local index, file_index = h.index, h.file_index
+        local path = view_in_origin(h).model.path
+        h:close()
+        assert.are.equal(1, notices)
+        assert.are.same({ 1, 1 }, { index, file_index })
+        assert.are.equal("b.lua", path)
+    end)
+
+    it("floats a collapsed commit's details, listing its files and leaving it collapsed", function()
+        local root = repo_with_branch()
+        git(root, "mv", "c.lua", "d.lua")
+        git(root, "commit", "-q", "-m", "c5: move c")
+        git(root, "commit", "-q", "--allow-empty", "-m", "c6: empty")
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.range_history({ range = "main..HEAD" })
+        local h = History.current()
+        vim.api.nvim_set_current_win(h.winid)
+        h:_move_cursor(h:_commit_line(2))
+        h:show_details()
+        local text = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+        local expanded = h:_is_expanded(2)
+        h:close()
+        assert.are.equal(" c5: move c", text[1])
+        assert.are.same(
+            { "", " 1 file changed, +0 -0", " R c.lua => d.lua  +0 -0" },
+            vim.list_slice(text, #text - 2)
+        )
+        assert.is_false(expanded)
+    end)
+
     it("walks files across commit boundaries with ]f / [f", function()
         local root = repo_with_branch()
         vim.cmd.edit(root .. "/a.lua")

@@ -8,6 +8,19 @@
 
 local M = {}
 
+-- a file row's status letter -> its group
+---@type table<string, string>
+M.STATUS = {
+    A = "differPanelAdd",
+    M = "differPanelModify",
+    D = "differPanelDelete",
+    R = "differPanelRename",
+    C = "differPanelRename",
+    T = "differPanelModify",
+    U = "differPanelUnmerged",
+    ["?"] = "differPanelUntracked",
+}
+
 -- static links: body diff layers and structural panel chrome
 ---@diagnostic disable-next-line: undefined-doc-name
 ---@type table<string, vim.api.keyset.highlight>
@@ -39,6 +52,8 @@ local LINKS = {
     -- the ref-decoration tag in branch-range mode
     differHistoryAuthor = { link = "Identifier" },
     differHistoryRef = { link = "Special" },
+    -- the commit details float's subject and stat totals
+    differHistoryHeading = { bold = true },
     -- overview page: the title rides the theme Title; the meta/body/verdict/author
     -- groups are palette-derived in overview_groups
     differOverviewTitle = { link = "Title" },
