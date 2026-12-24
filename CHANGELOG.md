@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.56] — 2026-12-24
+
 ### Changed
 
 - `K` in the history panel now shows the whole commit: subject, author and email, full date, hash, merge parents, refs, message, and every changed file with its counts. Long lines wrap, and a commit too tall for the float scrolls, with the cursor's line and the total in the border
