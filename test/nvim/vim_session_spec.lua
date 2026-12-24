@@ -1,129 +1,26 @@
--- writes real session files in one child nvim and loads them in another
+-- runs under headless nvim: writes a real session file with differ tabs open, clears every
+-- tab, then sources the file and checks what came back. the sidecar is stubbed
 
+-- the specs change cwd, and the runner's package.path is relative to the repo
+local saved_cwd = vim.fn.getcwd()
+package.path = ("%s/lua/?.lua;%s/lua/?/init.lua;%s/?.lua;"):format(saved_cwd, saved_cwd, saved_cwd)
+    .. package.path
+
+local History = require("differ.history")
+local Panel = require("differ.panel")
+local pr = require("differ.pr")
+local sidecar = require("differ.sidecar")
+local dispatch = require("differ.command").dispatch
+local fixture = require("test.nvim.fixture")
 local helpers = require("test.nvim.git.helpers")
+
 local git, write = helpers.git, helpers.write
+local saved_sessionoptions = vim.o.sessionoptions
 
-local plugin_root = vim.fn.getcwd()
-
--- prelude for both children: `state()` describes every tab and what differ reported
-local PRELUDE = [[
-vim.o.swapfile = false
-_G.notes = {}
-vim.notify = function(msg) notes[#notes + 1] = msg end
-function _G.state()
-    local loaded, git = pcall(require, "differ.git")
-    local out = { tabs = {}, notes = notes, current = vim.fn.tabpagenr(), leftovers = {} }
-    local shown = {}
-    for i, tab in ipairs(vim.api.nvim_list_tabpages()) do
-        local entry = { wins = {} }
-        for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-            local buf = vim.api.nvim_win_get_buf(win)
-            shown[buf] = true
-            entry.wins[#entry.wins + 1] = vim.fs.basename(vim.api.nvim_buf_get_name(buf))
-        end
-        table.sort(entry.wins)
-        entry.text = vim.api.nvim_buf_get_lines(
-            vim.api.nvim_win_get_buf(vim.api.nvim_tabpage_get_win(tab)), 0, 1, false)[1]
-        local s = loaded and git.session_in_tab(tab)
-        if s then
-            entry.session = s.reopen and s.reopen() or "merge"
-            entry.root = s.root
-        end
-        out.tabs[i] = entry
-    end
-    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-        local name = vim.api.nvim_buf_get_name(buf)
-        if name:find("^differ://") and not shown[buf] then
-            out.leftovers[#out.leftovers + 1] = name
-        end
-    end
-    out.calls = calls
-    return out
-end
-]]
-
--- a sidecar answering for acme/widget#7. `failing` maps a method to its error, `held`
--- collects get_pr answers while it's a table, and `calls` counts requests by method
-local FAKE_SIDECAR = [[
-_G.failing, _G.calls = {}, {}
-local files = {}
-for _, name in ipairs({ "x.txt", "y.txt" }) do
-    files[#files + 1] = { path = name, status = "modified", viewed_state = "UNVIEWED" }
-end
-local results = {
-    get_pr = { title = "widget", base_sha = "aaa", head_sha = "bbb", state = "open", files = files },
-    get_file_versions = { base = { content = "one\n" }, head = { content = "two\n" } },
-}
-require("differ.sidecar").request = function(method, _, cb)
-    calls[method] = (calls[method] or 0) + 1
-    local function answer()
-        if failing[method] then
-            return cb(failing[method])
-        end
-        cb(nil, results[method] or {})
-    end
-    if held and method == "get_pr" then
-        held[#held + 1] = answer
-    else
-        vim.schedule(answer)
-    end
-end
-function _G.open_pr(land)
-    require("differ.pr").open({
-        number = 7,
-        coords = { owner = "acme", repo = "widget" },
-        land = land,
-    })
-    vim.wait(50)
-end
-]]
-
-local function lua_file(text)
-    local path = vim.fn.tempname() .. ".lua"
-    write(path, text)
-    return path
-end
-
--- run nvim with `args`, then `body`; returns the state() it finished in. `opts.before`
--- runs ahead of `args`
-local function child(cwd, args, body, opts)
-    opts = opts or {}
-    local out = vim.fn.tempname()
-    local cmd =
-        { vim.v.progpath, "--clean", "--headless", "--cmd", "luafile " .. lua_file(PRELUDE) }
-    if not opts.without_differ then
-        vim.list_extend(cmd, { "--cmd", "set rtp^=" .. vim.fn.fnameescape(plugin_root) })
-        local before = FAKE_SIDECAR .. (opts.before or "")
-        vim.list_extend(cmd, { "--cmd", "luafile " .. lua_file(before) })
-    end
-    vim.list_extend(cmd, args)
-    local tail = body
-        .. "\nvim.wait(50)\nvim.fn.writefile({ vim.json.encode(state()) }, "
-        .. vim.inspect(out)
-        .. ")"
-    vim.list_extend(cmd, { "-c", "luafile " .. lua_file(tail), "-c", "qa!" })
-    local res = vim.system(cmd, { cwd = cwd, text = true, timeout = 20000 }):wait()
-    assert(vim.uv.fs_stat(out), "child nvim didn't finish: " .. (res.stderr or ""))
-    assert.are.equal("", res.stderr)
-    return vim.json.decode(vim.fn.readfile(out)[1])
-end
-
--- run `body` in a child on `root`, then write its session file
-local function save(root, body)
-    local path = vim.fn.tempname() .. ".vim"
-    child(root, {}, body .. "\nvim.cmd.mksession(" .. vim.inspect(path) .. ")")
-    return path
-end
-
-local function load(path, body, before)
-    return child(plugin_root, { "-S", path }, body or "", { before = before })
-end
-
--- three committed files, two of them modified, on a branch one commit ahead of main
-local function repo(dir)
-    local root = dir or vim.fn.tempname()
+-- on feature, one commit ahead of main, with a.txt and b.txt modified in the worktree
+local feature_repo = fixture.cached(function()
+    local root = vim.fn.tempname()
     vim.fn.mkdir(root, "p")
-    root = vim.uv.fs_realpath(root)
     git(root, "init", "-q")
     for _, name in ipairs({ "a.txt", "b.txt", "c.txt" }) do
         write(root .. "/" .. name, "one\n")
@@ -137,386 +34,650 @@ local function repo(dir)
     write(root .. "/a.txt", "three\n")
     write(root .. "/b.txt", "three\n")
     return root
-end
+end)
 
-local function merging_repo()
-    local root = repo()
+-- stopped mid-merge with a.txt conflicted
+local merging_repo = fixture.cached(function()
+    local root = feature_repo()
     git(root, "commit", "-q", "-am", "third")
     git(root, "checkout", "-q", "main")
     write(root .. "/a.txt", "main\n")
     git(root, "commit", "-q", "-am", "main")
     vim.system({ "git", "merge", "--no-edit", "feature" }, { cwd = root }):wait()
     return root
+end)
+
+-- cd into `root` with `file` open
+local function enter(root, file)
+    vim.cmd.cd(vim.fn.fnameescape(root))
+    vim.cmd.edit(file)
+    return root
 end
 
--- each tab as its differ opener, else its window names
-local function layout(state)
-    return vim.tbl_map(function(tab)
-        if tab.session then
-            return tab.session.open or tab.session
+-- let scheduled work land: sidecar answers, sessions closing down
+local function settle()
+    vim.wait(20)
+end
+
+-- back to one empty tab with no differ session, as nvim starts
+local function clear()
+    require("differ.merge").close()
+    pr.end_session()
+    local panel, history = Panel.current(), History.current()
+    if panel then
+        panel:close()
+    end
+    if history then
+        history:close()
+    end
+    require("differ.pr.placeholder").drop()
+    settle()
+    vim.cmd("silent! tabonly!")
+    vim.cmd("silent! only!")
+    vim.cmd("enew!")
+    vim.cmd("silent! %bwipeout!")
+    vim.cmd.cd(saved_cwd)
+    vim.v.this_session = ""
+    -- registered as the first differ tab opens, so a new nvim has none
+    pcall(vim.api.nvim_del_augroup_by_name, "differ.vim_session")
+end
+
+-- write the session file, then clear
+local function save()
+    local path = vim.fn.tempname() .. ".vim"
+    vim.cmd.mksession(path)
+    clear()
+    return path
+end
+
+local function load(path)
+    _G.notifs = {}
+    vim.cmd("silent source " .. path)
+    settle()
+end
+
+-- what window `win` shows: its buffer's name without the `#<bufnr>` differ adds to one
+-- that's taken. a session file recreates differ's windows with empty buffers so named
+local function shown(api, win)
+    local buf = api.nvim_win_get_buf(win)
+    local path = api.nvim_buf_get_name(buf)
+    local name = vim.fs.basename(path):gsub("#%d+$", "")
+    local text = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false))
+    if vim.startswith(path, "differ://") and text == "" then
+        return name .. " (empty)"
+    end
+    return name
+end
+
+-- each tab as what its windows show. a diff's window is named after its file
+---@param api table|nil  -- another nvim's api
+local function tabs(api)
+    api = api or vim.api
+    local out = {}
+    for i, tab in ipairs(api.nvim_list_tabpages()) do
+        local names = {}
+        for _, win in ipairs(api.nvim_tabpage_list_wins(tab)) do
+            names[#names + 1] = shown(api, win)
         end
-        return table.concat(tab.wins, " ")
-    end, state.tabs)
+        table.sort(names)
+        out[i] = table.concat(names, " ")
+    end
+    return out
 end
 
--- lua running each ex command in turn; `:Differ` takes a `|` as an argument
-local function ex(...)
-    return vim.iter({ ... })
-        :map(function(cmd)
-            return ("vim.cmd(%q)\n"):format(cmd)
-        end)
-        :join("")
+-- the first line of tab `n`'s window
+local function text_in(n)
+    local win = vim.api.nvim_tabpage_get_win(vim.api.nvim_list_tabpages()[n])
+    return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, 1, false)[1]
 end
 
-local SELECT_B = 'require("differ.panel").current():goto_path("b.txt", true)\n'
+-- differ's named buffers that no window shows
+local function hidden_buffers()
+    return vim.tbl_filter(function(buf)
+        return vim.startswith(vim.api.nvim_buf_get_name(buf), "differ://")
+            and #vim.fn.win_findbuf(buf) == 0
+    end, vim.api.nvim_list_bufs())
+end
 
-describe("vim session restore", function()
-    it("reopens a diff tab in the middle, focused, on its selected file", function()
-        local root = repo()
-        local path = save(root, ex("edit a.txt", "tabnew c.txt", "tabfirst", "Differ") .. SELECT_B)
-        local got = load(path)
-        assert.are.same({ "a.txt", "panel", "c.txt" }, layout(got))
-        assert.are.equal(2, got.current)
-        assert.are.equal("b.txt", got.tabs[2].session.opts.select)
-        assert.are.same({ "b.txt", "panel" }, got.tabs[2].wins)
-        assert.are.equal(root, got.tabs[2].root)
-        assert.are.same({}, got.leftovers)
-        assert.are.same({}, got.notes)
+-- how many lines of the session file at `path` are differ's
+local function differ_lines(path)
+    return #vim.tbl_filter(function(line)
+        return line:find("differ.vim_session", 1, true) ~= nil
+    end, vim.fn.readfile(path))
+end
+
+local function same_path(want, got)
+    assert.are.equal(vim.fn.resolve(want), vim.fn.resolve(got))
+end
+
+local function reset()
+    clear()
+    vim.o.sessionoptions = saved_sessionoptions
+end
+
+describe("restoring a vim session", function()
+    after_each(reset)
+
+    it("reopens a diff in the middle, focused, on its selected file", function()
+        local root = enter(feature_repo(), "a.txt")
+        vim.cmd("tabnew c.txt | tabfirst")
+        dispatch({})
+        Panel.current():goto_path("b.txt", true)
+        load(save())
+        assert.are.same({ "a.txt", "b.txt panel", "c.txt" }, tabs())
+        assert.are.equal(2, vim.fn.tabpagenr())
+        same_path(root, Panel.current().root)
+        assert.are.same({}, hidden_buffers())
+        assert.are.same({}, _G.notifs)
     end)
 
-    it("reopens a first and a last tab without taking the focus", function()
-        local root = repo()
-        local first = save(root, ex("edit c.txt", "Differ", "tabmove 0", "tablast"))
-        local got = load(first)
-        assert.are.same({ "panel", "c.txt" }, layout(got))
-        assert.are.equal(2, got.current)
+    it("reopens a diff in the first tab without focusing it", function()
+        enter(feature_repo(), "c.txt")
+        dispatch({})
+        vim.cmd("tabmove 0 | tablast")
+        load(save())
+        assert.are.same({ "a.txt panel", "c.txt" }, tabs())
+        assert.are.equal(2, vim.fn.tabpagenr())
+    end)
 
-        local last = save(root, ex("edit c.txt", "Differ", "tabfirst"))
-        got = load(last)
-        assert.are.same({ "c.txt", "panel" }, layout(got))
-        assert.are.equal(1, got.current)
+    it("reopens a diff in the last tab without focusing it", function()
+        enter(feature_repo(), "c.txt")
+        dispatch({})
+        vim.cmd("tabfirst")
+        load(save())
+        assert.are.same({ "c.txt", "a.txt panel" }, tabs())
+        assert.are.equal(1, vim.fn.tabpagenr())
     end)
 
     it("reopens a diff that is the only tab", function()
-        local path = save(repo(), ex("edit c.txt", "Differ", "tabonly"))
-        local got = load(path)
-        assert.are.same({ "panel" }, layout(got))
+        enter(feature_repo(), "c.txt")
+        dispatch({})
+        vim.cmd("tabonly")
+        load(save())
+        assert.are.same({ "a.txt panel" }, tabs())
     end)
 
-    it("keeps the rev, and resolves base again", function()
-        local root = repo()
-        local got = load(save(root, ex("edit c.txt", "Differ main..feature")))
-        assert.are.same({ "main..feature" }, got.tabs[2].session.opts.rev)
+    it("reopens a diff on its rev", function()
+        enter(feature_repo(), "c.txt")
+        dispatch({ "main..feature" })
+        load(save())
+        assert.are.same({ "c.txt", "a.txt panel" }, tabs())
+        local model = helpers.view_in_origin(Panel.current()).model
+        assert.are.same({ "one\n", "two\n" }, { model.old_text, model.new_text })
+    end)
 
-        local path = save(root, ex("edit c.txt", "Differ base"))
-        git(root, "branch", "-m", "main", "master")
-        got = load(path)
-        assert.are.same({ "c.txt", "base_panel" }, layout(got))
+    it("compares with where the base branch is now", function()
+        local root = enter(feature_repo(), "c.txt")
+        dispatch({ "base" })
+        assert.are.equal("one\n", helpers.view_in_origin(Panel.current()).model.old_text)
+        local path = save()
+        git(root, "branch", "-f", "main", "feature")
+        load(path)
+        local model = helpers.view_in_origin(Panel.current()).model
+        assert.are.same({ "two\n", "three\n" }, { model.old_text, model.new_text })
     end)
 
     it("reopens file history on its selected commit", function()
-        local root = repo()
-        local first = vim.trim(git(root, "rev-parse", "main"))
-        local path = save(
-            root,
-            ex("edit a.txt", "Differ log") .. 'require("differ.history").current():_open(2, true)'
-        )
-        local got = load(path)
-        assert.are.same({ "a.txt", "history" }, layout(got))
-        assert.are.same({ sha = first }, got.tabs[2].session.opts.select)
+        enter(feature_repo(), "a.txt")
+        dispatch({ "log" })
+        History.current():step("next")
+        load(save())
+        assert.are.same({ "a.txt", "a.txt history" }, tabs())
+        local h = History.current()
+        assert.are.equal("first", h.commits[h.index].subject)
     end)
 
     it("reopens range history on its selected commit and file", function()
-        local root = repo()
-        local first = vim.trim(git(root, "rev-parse", "main"))
-        local path = save(
-            root,
-            ex("edit a.txt", "Differ log HEAD")
-                .. 'require("differ.history").current():_open_file(2, 3, true)'
-        )
-        local got = load(path)
-        assert.are.same({ "a.txt", "range_history" }, layout(got))
-        assert.are.same({ sha = first, path = "c.txt" }, got.tabs[2].session.opts.select)
-        assert.are.equal("HEAD", got.tabs[2].session.opts.range)
+        enter(feature_repo(), "a.txt")
+        dispatch({ "log", "HEAD" })
+        for _ = 1, 4 do -- a.txt and b.txt of the second commit, then into the first
+            History.current():step("next")
+        end
+        load(save())
+        assert.are.same({ "a.txt", "c.txt history" }, tabs())
+        local h = History.current()
+        assert.are.equal(2, #h.commits)
+        assert.are.equal("first", h.commits[h.index].subject)
+    end)
 
-        got = load(save(root, ex("edit a.txt", "Differ log base")))
-        assert.are.same({ "a.txt", "base_history" }, layout(got))
+    it("lists the commits since where the base branch is now", function()
+        local root = enter(feature_repo(), "a.txt")
+        git(root, "commit", "-q", "-am", "third")
+        dispatch({ "log", "base" })
+        assert.are.equal(2, #History.current().commits)
+        local path = save()
+        git(root, "branch", "-f", "main", "feature~1")
+        load(path)
+        assert.are.same({ "a.txt", "a.txt history" }, tabs())
+        local commits = History.current().commits
+        assert.are.equal(1, #commits)
+        assert.are.equal("third", commits[1].subject)
     end)
 
     it("reopens a diff and a history saved together", function()
-        local path = save(
-            repo(),
-            ex("edit a.txt", "Differ log", "tabfirst", "lua require('differ').open()", "tabfirst")
-        )
-        local got = load(path)
-        assert.are.same({ "a.txt", "panel", "history" }, layout(got))
-        assert.are.equal(1, got.current)
+        enter(feature_repo(), "a.txt")
+        dispatch({ "log" })
+        vim.cmd("tabfirst")
+        require("differ").open()
+        vim.cmd("tabfirst")
+        load(save())
+        assert.are.same({ "a.txt", "a.txt panel", "a.txt history" }, tabs())
+        assert.are.equal(1, vim.fn.tabpagenr())
     end)
 
-    it("closes a merge tab", function()
-        local path = save(merging_repo(), ex("edit c.txt", "Differ mergetool"))
-        local got = load(path)
-        assert.are.same({ "c.txt" }, layout(got))
-        assert.are.same({}, got.leftovers)
+    it("closes a merge tool tab", function()
+        enter(merging_repo(), "c.txt")
+        dispatch({ "mergetool" })
+        assert.are.equal(2, #tabs())
+        load(save())
+        assert.are.same({ "c.txt" }, tabs())
+        assert.are.same({}, hidden_buffers())
     end)
 
-    it("reopens a diff mid-conflict as a diff", function()
-        local root = merging_repo()
-        local path = save(root, ex("edit c.txt", "lua require('differ').open()"))
-        assert.are.same({ "c.txt", "panel" }, layout(load(path)))
+    it("reopens a diff as a diff mid-conflict", function()
+        enter(merging_repo(), "c.txt")
+        require("differ").open()
+        load(save())
+        assert.are.same({ "c.txt", "a.txt panel" }, tabs())
     end)
 
-    it("closes the tab and reports when nothing is left to show", function()
-        local root = repo()
-        local path = save(root, ex("edit c.txt", "tabnew a.txt", "tabfirst", "Differ"))
+    it("closes the tab and says so when there are no changes left", function()
+        local root = enter(feature_repo(), "c.txt")
+        vim.cmd("tabnew a.txt | tabfirst")
+        dispatch({})
+        local path = save()
         git(root, "checkout", "-q", ".")
-        local got = load(path)
-        assert.are.same({ "c.txt", "a.txt" }, layout(got))
-        assert.are.same({ "differ: no changes to show" }, got.notes)
+        load(path)
+        assert.are.same({ "c.txt", "a.txt" }, tabs())
+        assert.are.equal(1, #_G.notifs)
+        assert.are.equal("differ: no changes to show", _G.notifs[1].msg)
     end)
 
-    it("closes the tab and reports when the repo is gone", function()
-        local root = repo()
-        local path = save(root, ex("enew", "Differ"))
+    it("closes the tab and says so when the repo is gone", function()
+        local root = enter(feature_repo(), "c.txt")
+        vim.cmd("enew")
+        dispatch({})
+        vim.opt.sessionoptions:remove("curdir") -- else the file fails at its own :cd
+        local path = save()
         vim.fn.delete(root, "rf")
-        write(path, (table.concat(vim.fn.readfile(path), "\n"):gsub("\ncd [^\n]*", "")) .. "\n")
-        local got = load(path)
-        assert.are.same({ "" }, layout(got))
-        assert.are.equal(1, #got.notes)
-        assert.is_truthy(got.notes[1]:find("not a git repository", 1, true))
+        load(path)
+        assert.are.same({ "" }, tabs())
+        assert.are.equal(1, #_G.notifs)
+        assert.matches("not a git repository", _G.notifs[1].msg)
     end)
 
-    it("takes a repo path with spaces and quotes", function()
-        local root = repo(vim.fn.tempname() .. [[/it's a "repo"]])
-        local got = load(save(root, ex("edit c.txt", "Differ")))
-        assert.are.same({ "c.txt", "panel" }, layout(got))
-        assert.are.equal(root, got.tabs[2].root)
+    it("reopens a repo whose path has spaces and quotes", function()
+        local root = feature_repo()
+        local quoted = root .. [[ it's a "repo"]]
+        assert(vim.uv.fs_rename(root, quoted))
+        enter(quoted, "c.txt")
+        dispatch({})
+        load(save())
+        assert.are.same({ "c.txt", "a.txt panel" }, tabs())
+        same_path(quoted, Panel.current().root)
     end)
 
-    it("restores without blank or tabpages in 'sessionoptions'", function()
-        local root = repo()
-        local open = ex("edit a.txt", "Differ")
-        local got = load(save(root, open .. 'vim.opt.sessionoptions:remove("blank")'))
-        assert.are.same({ "a.txt", "panel" }, layout(got))
-
-        local current_only = 'vim.opt.sessionoptions:remove("tabpages")\n'
-        got = load(save(root, open .. current_only))
-        assert.are.same({ "panel" }, layout(got))
-
-        -- the differ tab isn't the one written
-        got = load(save(root, open .. current_only .. ex("tabfirst")))
-        assert.are.same({ "a.txt" }, layout(got))
+    it("reopens a diff without blank in 'sessionoptions'", function()
+        enter(feature_repo(), "a.txt")
+        dispatch({})
+        vim.opt.sessionoptions:remove("blank")
+        load(save())
+        assert.are.same({ "a.txt", "a.txt panel" }, tabs())
     end)
 
-    it("loads without differ installed", function()
-        local path = save(repo(), ex("edit a.txt", "Differ", "tabfirst"))
-        local got = child(plugin_root, { "-S", path }, "", { without_differ = true })
-        assert.are.equal(2, #got.tabs)
-        assert.are.same({ "a.txt" }, got.tabs[1].wins)
-        assert.are.same({}, got.notes)
+    describe("without tabpages in 'sessionoptions'", function()
+        before_each(function()
+            enter(feature_repo(), "a.txt")
+            dispatch({})
+            vim.opt.sessionoptions:remove("tabpages")
+        end)
+
+        it("reopens the diff from its own tab", function()
+            load(save())
+            assert.are.same({ "a.txt panel" }, tabs())
+        end)
+
+        it("leaves the diff out from another tab", function()
+            vim.cmd("tabfirst")
+            load(save())
+            assert.are.same({ "a.txt" }, tabs())
+        end)
     end)
 
-    it("appends nothing with no differ tab open, and one line however often it saves", function()
-        local root = repo()
-        local function appended(path)
-            local n = 0
-            for _, line in ipairs(vim.fn.readfile(path)) do
-                if line:find("differ.vim_session", 1, true) then
-                    n = n + 1
+    it("adds nothing to the session file once differ's tab is closed", function()
+        enter(feature_repo(), "a.txt")
+        dispatch({})
+        dispatch({ "close" })
+        assert.are.equal(0, differ_lines(save()))
+    end)
+
+    it("adds one line however often the session is saved", function()
+        enter(feature_repo(), "a.txt")
+        dispatch({})
+        local path = save()
+        load(path)
+        vim.cmd("mksession! " .. path)
+        vim.cmd("tabfirst")
+        vim.cmd.mkview(vim.fn.tempname()) -- nvim 0.12 fires SessionWritePost here too
+        assert.are.equal(1, differ_lines(path))
+    end)
+end)
+
+describe("restoring a vim session over a live differ session", function()
+    after_each(reset)
+
+    for _, case in ipairs({
+        { name = "diff window focused", args = {} },
+        { name = "panel focused", args = {}, focus = "wincmd w" },
+        { name = "another tab focused", args = {}, focus = "tabfirst" },
+        { name = "history", args = { "log" } },
+    }) do
+        local function open()
+            dispatch(case.args)
+            vim.cmd(case.focus or "")
+        end
+
+        it("loads every tab of a session with a diff: " .. case.name, function()
+            local root = enter(feature_repo(), "c.txt")
+            vim.cmd("tabnew b.txt")
+            dispatch({})
+            vim.cmd("tabfirst")
+            local path = save()
+            enter(root, "a.txt")
+            open()
+            load(path)
+            assert.are.same({ "c.txt", "b.txt", "b.txt panel" }, tabs())
+            assert.are.equal(1, vim.fn.tabpagenr())
+            assert.are.same({}, hidden_buffers())
+        end)
+
+        it("loads every tab of a session without differ: " .. case.name, function()
+            local root = enter(feature_repo(), "c.txt")
+            vim.cmd("tabnew b.txt | tabfirst")
+            local path = save()
+            enter(root, "a.txt")
+            open()
+            load(path)
+            assert.are.same({ "c.txt", "b.txt" }, tabs())
+            assert.are.equal(1, vim.fn.tabpagenr())
+            assert.are.same({}, hidden_buffers())
+        end)
+    end
+
+    it("loads every tab: merge tool", function()
+        local root = enter(merging_repo(), "c.txt")
+        vim.cmd("tabnew b.txt | tabfirst")
+        local path = save()
+        enter(root, "c.txt")
+        dispatch({ "mergetool" })
+        load(path)
+        assert.are.same({ "c.txt", "b.txt" }, tabs())
+        assert.are.equal(1, vim.fn.tabpagenr())
+    end)
+end)
+
+describe("restoring a vim session with a pull request", function()
+    local WAITING = "acme/widget#7 isn't loaded yet"
+
+    local real_request = sidecar.request
+    local errors ---@type table<string, table>  -- method -> the error it answers with
+    local calls ---@type table<string, integer>  -- method -> how often it was asked
+    local held ---@type function[]|nil  -- get_pr answers, kept back while this is a table
+
+    before_each(function()
+        errors, calls, held = {}, {}, nil
+        local files = {}
+        for i, path in ipairs({ "x.txt", "y.txt" }) do
+            files[i] = { path = path, status = "modified", viewed_state = "UNVIEWED" }
+        end
+        local results = {
+            get_pr = {
+                title = "widget",
+                base_sha = "aaa1111",
+                head_sha = "bbb2222",
+                state = "open",
+                files = files,
+            },
+            get_file_versions = { base = { content = "one\n" }, head = { content = "two\n" } },
+        }
+        sidecar.request = function(method, _params, cb)
+            calls[method] = (calls[method] or 0) + 1
+            local function answer()
+                if errors[method] then
+                    return cb(errors[method])
                 end
+                cb(nil, results[method] or {})
             end
-            return n
+            if held and method == "get_pr" then
+                held[#held + 1] = answer
+                return
+            end
+            vim.schedule(answer)
         end
-        assert.are.equal(0, appended(save(root, ex("edit a.txt", "Differ", "Differ close"))))
-
-        local path = save(root, ex("edit a.txt", "Differ"))
-        child(
-            root,
-            { "-S", path },
-            ([[
-            vim.cmd("mksession! " .. %q)
-            vim.o.viewdir = vim.fn.tempname()
-            vim.cmd("tabfirst | mkview")
-            ]]):format(path)
-        )
-        assert.are.equal(1, appended(path))
     end)
 
-    describe("with a pull request", function()
-        local WAITING = "acme/widget#7 isn't loaded yet"
-        local HOLD = "_G.held = {}\n"
-        local RELEASE = "for _, answer in ipairs(held) do answer() end\nheld = {}\nvim.wait(50)\n"
-        local LOADED = "vim.wait(50)\n"
-
-        -- a session with a.txt, the PR, then c.txt, focused on tab `focus`
-        local function save_pr(land, focus, select)
-            local body = ex("edit a.txt", "tabnew c.txt", "tabfirst")
-                .. ("open_pr(%q)\n"):format(land)
-            if select then
-                body = body
-                    .. ('require("differ.panel").current():goto_path(%q, true)\n'):format(select)
-                    .. LOADED
-            end
-            return save(repo(), body .. ex("tabnext " .. focus))
-        end
-
-        it("reopens the overview in place", function()
-            local got = load(save_pr("overview", 2), LOADED)
-            assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
-            assert.are.equal(2, got.current)
-            assert.are.same({ "overview" }, got.tabs[2].wins)
-            assert.are.equal("overview", got.tabs[2].session.opts.land)
-            assert.are.same({}, got.notes)
-        end)
-
-        it("reopens the files on the selected one", function()
-            local got = load(save_pr("files", 2, "y.txt"), LOADED)
-            assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
-            local opts = got.tabs[2].session.opts
-            assert.are.same({ "files", "y.txt" }, { opts.land, opts.select })
-            assert.are.equal(2, #got.tabs[2].wins)
-            assert.is_nil(got.calls.start_review)
-            assert.is_nil(got.calls.submit_review)
-        end)
-
-        it("fetches nothing until its tab is entered", function()
-            local path = save_pr("files", 1, "y.txt")
-            local got = load(path, LOADED)
-            assert.are.same({}, got.calls)
-            assert.are.equal(1, got.current)
-            assert.are.equal(WAITING, got.tabs[2].text)
-
-            got = load(path, ex("tabnext 2") .. LOADED)
-            assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
-            assert.are.equal("y.txt", got.tabs[2].session.opts.select)
-            assert.are.equal(2, got.current)
-        end)
-
-        it("drops an answer that lands after its tab is left, and fetches on return", function()
-            local path = save_pr("overview", 2)
-            local left = ex("tabnext 1") .. RELEASE
-            local got = load(path, left, HOLD)
-            assert.are.same({ "a.txt", "", "c.txt" }, layout(got))
-            assert.are.equal(1, got.current)
-            assert.are.equal(WAITING, got.tabs[2].text)
-
-            got = load(path, left .. ex("tabnext 2") .. RELEASE, HOLD)
-            assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
-            assert.are.equal(2, got.calls.get_pr)
-        end)
-
-        it("follows a placeholder that was moved, and forgets one that was closed", function()
-            local path = save_pr("overview", 2)
-            local got = load(path, ex("tabmove $") .. RELEASE, HOLD)
-            assert.are.same({ "a.txt", "c.txt", "pr" }, layout(got))
-
-            got = load(path, ex("tabclose") .. RELEASE, HOLD)
-            assert.are.same({ "a.txt", "c.txt" }, layout(got))
-        end)
-
-        it("keeps a file opened beside the placeholder", function()
-            local got = load(save_pr("overview", 2), ex("vsplit b.txt") .. RELEASE, HOLD)
-            assert.are.same({ "a.txt", "b.txt", "pr", "c.txt" }, layout(got))
-        end)
-
-        it("shows why it couldn't reopen, once", function()
-            for method, land in pairs({ get_pr = "files", get_timeline = "overview" }) do
-                local err = '{ code = "internal", message = "sidecar unavailable\\nlog line" }'
-                local got = load(
-                    save_pr(land, 2),
-                    LOADED .. ex("tabnext 1", "tabnext 2") .. LOADED,
-                    ("failing.%s = %s"):format(method, err)
-                )
-                assert.are.equal(3, #got.tabs)
-                assert.are.equal(
-                    "couldn't reopen acme/widget#7: sidecar unavailable",
-                    got.tabs[2].text
-                )
-                assert.are.equal(1, got.calls[method])
-                assert.are.same({}, got.notes)
-            end
-        end)
-
-        it("reopens beside a local diff", function()
-            local body = ex("edit a.txt") .. 'open_pr("overview")\n' .. ex("tabfirst", "Differ")
-            local got = load(save(repo(), body), ex("tablast") .. LOADED)
-            assert.are.same({ "a.txt", "panel", "pr" }, layout(got))
-        end)
-
-        it("opens on the overview over a live local diff, then on the saved file", function()
-            local path = save_pr("files", 1, "y.txt")
-            local over_diff = ex("Differ", "tabnext 3") .. LOADED
-            local got = load(path, over_diff)
-            assert.are.same({ "a.txt", "panel", "pr", "c.txt" }, layout(got))
-            assert.are.equal("overview", got.tabs[3].session.opts.land)
-
-            got = load(path, over_diff .. 'require("differ.pr").view()\n' .. LOADED)
-            local opts = got.tabs[3].session.opts
-            assert.are.same({ "files", "y.txt" }, { opts.land, opts.select })
-        end)
-
-        it("gives way to a PR opened by hand", function()
-            local got = load(save_pr("overview", 1), 'open_pr("files")\n')
-            assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
-            assert.are.equal("files", got.tabs[2].session.opts.land)
-        end)
-
-        it("saves the same PR again while it waits, loads or has failed", function()
-            local fail = 'failing.get_pr = { code = "network", message = "offline" }'
-            for _, case in ipairs({
-                { focus = 1, before = "" },
-                { focus = 2, before = HOLD },
-                { focus = 2, before = fail },
-            }) do
-                local path = save_pr("files", case.focus, "y.txt")
-                load(path, LOADED .. ("vim.cmd('mksession! ' .. %q)"):format(path), case.before)
-                local got = load(path, ex("tabnext 2") .. LOADED)
-                assert.are.same({ "a.txt", "pr", "c.txt" }, layout(got))
-                local opts = got.tabs[2].session.opts
-                assert.are.same({ "files", "y.txt" }, { opts.land, opts.select })
-            end
-        end)
-
-        it("is dropped when another session loads", function()
-            local plain = save(repo(), ex("edit c.txt", "tabnew b.txt"))
-            for _, focus in ipairs({ 1, 2 }) do
-                local got =
-                    load(save_pr("overview", focus), ex("source " .. plain) .. RELEASE, HOLD)
-                assert.are.same({ "c.txt", "b.txt" }, layout(got))
-            end
-        end)
+    after_each(function()
+        reset()
+        sidecar.request = real_request
     end)
 
-    describe("over a live differ session", function()
-        for _, case in ipairs({
-            { name = "diff window focused", open = { "Differ" } },
-            { name = "panel focused", open = { "Differ", "wincmd w" } },
-            { name = "another tab focused", open = { "Differ", "tabfirst" } },
-            { name = "history", open = { "Differ log" } },
-        }) do
-            it("loads every tab: " .. case.name, function()
-                local root = repo()
-                local path = save(root, ex("edit c.txt", "tabnew b.txt", "Differ", "tabfirst"))
-                local plain = save(root, ex("edit c.txt", "tabnew b.txt", "tabfirst"))
-                for file, want in pairs({
-                    [path] = { "c.txt", "b.txt", "panel" },
-                    [plain] = { "c.txt", "b.txt" },
-                }) do
-                    local got =
-                        child(root, { "a.txt" }, ex(unpack(case.open)) .. ex("source " .. file))
-                    assert.are.same(want, layout(got))
-                    assert.are.equal(1, got.current)
-                    assert.are.same({}, got.leftovers)
+    local function release()
+        local answers = held or {}
+        held = {}
+        for _, answer in ipairs(answers) do
+            answer()
+        end
+        settle()
+    end
+
+    local function open_pr(land)
+        pr.open({ number = 7, coords = { owner = "acme", repo = "widget" }, land = land })
+        settle()
+    end
+
+    -- save a.txt, the PR and c.txt in a tab each, with tab `focus` current. the files
+    -- are left on y.txt, the second one
+    local function save_pr(land, focus)
+        enter(feature_repo(), "a.txt")
+        vim.cmd("tabnew c.txt | tabfirst")
+        open_pr(land)
+        if land == "files" then
+            Panel.current():goto_path("y.txt", true)
+            settle()
+        end
+        vim.cmd("tabnext " .. focus)
+        local path = save()
+        calls = {}
+        return path
+    end
+
+    it("reopens the overview in place", function()
+        load(save_pr("overview", 2))
+        assert.are.same({ "a.txt", "overview", "c.txt" }, tabs())
+        assert.are.equal(2, vim.fn.tabpagenr())
+        assert.are.equal(7, pr.current_session().pr.number)
+        assert.are.same({}, _G.notifs)
+    end)
+
+    it("reopens the files on the selected one, leaving reviews alone", function()
+        load(save_pr("files", 2))
+        assert.are.same({ "a.txt", "panel y.txt", "c.txt" }, tabs())
+        assert.is_nil(calls.start_review)
+        assert.is_nil(calls.submit_review)
+    end)
+
+    it("fetches nothing until its tab is entered", function()
+        load(save_pr("files", 1))
+        assert.are.same({}, calls)
+        assert.are.equal(1, vim.fn.tabpagenr())
+        assert.are.equal(WAITING, text_in(2))
+
+        vim.cmd("tabnext 2")
+        settle()
+        assert.are.same({ "a.txt", "panel y.txt", "c.txt" }, tabs())
+        assert.are.equal(2, vim.fn.tabpagenr())
+    end)
+
+    it("drops an answer that lands after its tab is left, and fetches on return", function()
+        local path = save_pr("overview", 2)
+        held = {}
+        load(path)
+        vim.cmd("tabnext 1")
+        release()
+        assert.are.same({ "a.txt", "", "c.txt" }, tabs())
+        assert.are.equal(1, vim.fn.tabpagenr())
+        assert.are.equal(WAITING, text_in(2))
+
+        vim.cmd("tabnext 2")
+        release()
+        assert.are.same({ "a.txt", "overview", "c.txt" }, tabs())
+        assert.are.equal(2, calls.get_pr)
+    end)
+
+    it("opens where its tab was moved to while loading", function()
+        local path = save_pr("overview", 2)
+        held = {}
+        load(path)
+        vim.cmd("tabmove $")
+        release()
+        assert.are.same({ "a.txt", "c.txt", "overview" }, tabs())
+    end)
+
+    it("stays closed when its tab is closed while loading", function()
+        local path = save_pr("overview", 2)
+        held = {}
+        load(path)
+        vim.cmd("tabclose")
+        release()
+        assert.are.same({ "a.txt", "c.txt" }, tabs())
+    end)
+
+    it("keeps a file split into its tab while loading", function()
+        local path = save_pr("overview", 2)
+        held = {}
+        load(path)
+        vim.cmd("vsplit b.txt")
+        release()
+        assert.are.same({ "a.txt", "b.txt", "overview", "c.txt" }, tabs())
+    end)
+
+    for method, land in pairs({ get_pr = "files", get_timeline = "overview" }) do
+        it("shows why it couldn't reopen, once: " .. method, function()
+            local path = save_pr(land, 2)
+            errors[method] = { code = "internal", message = "sidecar unavailable\nlog line" }
+            load(path)
+            vim.cmd("tabnext 1 | tabnext 2")
+            settle()
+            assert.are.equal(3, #tabs())
+            assert.are.equal("couldn't reopen acme/widget#7: sidecar unavailable", text_in(2))
+            assert.are.equal(1, calls[method])
+            assert.are.same({}, _G.notifs)
+        end)
+    end
+
+    it("reopens beside a local diff", function()
+        enter(feature_repo(), "a.txt")
+        open_pr("overview")
+        vim.cmd("tabfirst")
+        dispatch({})
+        load(save())
+        vim.cmd("tablast")
+        settle()
+        assert.are.same({ "a.txt", "a.txt panel", "overview" }, tabs())
+    end)
+
+    it("opens on the overview over a live local diff, then on the saved file", function()
+        load(save_pr("files", 1))
+        dispatch({})
+        vim.cmd("tabnext 3")
+        settle()
+        assert.are.same({ "a.txt", "a.txt panel", "overview", "c.txt" }, tabs())
+
+        pr.view()
+        settle()
+        assert.are.equal("panel y.txt", tabs()[3])
+    end)
+
+    it("gives way to a pull request opened by hand", function()
+        load(save_pr("overview", 1))
+        open_pr("files")
+        assert.are.same({ "a.txt", "panel x.txt", "c.txt" }, tabs())
+    end)
+
+    for _, case in ipairs({
+        { name = "waiting", focus = 1 },
+        { name = "loading", focus = 2, held = {} },
+        { name = "failed", focus = 2, err = { code = "network", message = "offline" } },
+    }) do
+        it("is saved again as the same pull request: " .. case.name, function()
+            local path = save_pr("files", case.focus)
+            held, errors.get_pr = case.held, case.err
+            load(path)
+            vim.cmd("mksession! " .. path)
+            clear()
+            held, errors.get_pr = nil, nil
+            load(path)
+            vim.cmd("tabnext 2")
+            settle()
+            assert.are.same({ "a.txt", "panel y.txt", "c.txt" }, tabs())
+        end)
+    end
+
+    for focus, name in ipairs({ "waiting", "loading" }) do
+        it("is dropped when another session loads: " .. name, function()
+            enter(feature_repo(), "c.txt")
+            vim.cmd("tabnew b.txt")
+            local plain = save()
+            local path = save_pr("overview", focus)
+            held = {}
+            load(path)
+            load(plain)
+            release()
+            assert.are.same({ "c.txt", "b.txt" }, tabs())
+        end)
+    end
+end)
+
+describe("nvim -S", function()
+    local chan
+    after_each(function()
+        vim.fn.jobstop(chan)
+        reset()
+    end)
+
+    -- load `path` in a new nvim, returning its api
+    local function start(path, ...)
+        local cmd = { vim.v.progpath, "--clean", "-n", "--embed", "--headless", ... }
+        chan = vim.fn.jobstart(vim.list_extend(cmd, { "-S", path }), { rpc = true })
+        local api = setmetatable({}, {
+            __index = function(_, name)
+                return function(...)
+                    return vim.rpcrequest(chan, name, ...)
                 end
-            end)
-        end
+            end,
+        })
+        assert.is_true(vim.wait(5000, function()
+            return api.nvim_get_vvar("vim_did_enter") == 1
+        end))
+        return api
+    end
 
-        it("loads every tab: merge tool", function()
-            local root = merging_repo()
-            local path = save(root, ex("edit c.txt", "tabnew b.txt", "tabfirst"))
-            local got = child(root, { "c.txt" }, ex("Differ mergetool", "source " .. path))
-            assert.are.same({ "c.txt", "b.txt" }, layout(got))
-            assert.are.equal(1, got.current)
-        end)
+    it("reopens a diff", function()
+        enter(feature_repo(), "a.txt")
+        dispatch({})
+        Panel.current():goto_path("b.txt", true)
+        local api = start(save(), "--cmd", "set rtp^=" .. vim.fn.fnameescape(saved_cwd))
+        assert.are.same({ "a.txt", "b.txt panel" }, tabs(api))
+        assert.are.equal("", api.nvim_get_vvar("errmsg"))
+    end)
+
+    it("loads the other tabs without differ installed", function()
+        enter(feature_repo(), "a.txt")
+        dispatch({})
+        vim.cmd("tabfirst")
+        local api = start(save())
+        assert.are.equal(2, #tabs(api))
+        assert.are.equal("a.txt", tabs(api)[1])
+        assert.are.equal("", api.nvim_get_vvar("errmsg"))
     end)
 end)
