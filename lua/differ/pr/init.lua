@@ -682,6 +682,7 @@ end
 -- how a restored vim session opens a PR; a live local panel is left open
 ---@class differ.pr.Restore
 ---@field select string|nil  -- the file to land on when entering the files
+---@field focus table|nil  -- a diff_anchor in that file
 ---@field return_tab integer|nil
 
 -- open the session tab for a fetched PR. the overview is the PR home, a panel-less
@@ -747,7 +748,7 @@ local function open_session(pr, detail, opts, root)
         thread_collapsed = {}, -- per thread_id collapse override (gc); nil = cursor-driven
         thread_active = nil, -- the anchor key (bufnr:row) the cursor expands (peek)
         review_id = nil, -- the active pending-review node id; nil = immediate mode
-        pending_focus = nil, -- one-shot { path, side, line } for resume position-restore
+        pending_focus = restore and restore.focus, -- one-shot { path, side, line } for resume position-restore
         overview_return = nil, -- one-shot diff anchor stashed by a back-to-overview hop
         overview_cursor = nil, -- one-shot page {row, col} stashed on entering the review
         return_tab = return_tab,
@@ -771,6 +772,7 @@ local function open_session(pr, detail, opts, root)
                 root = root,
                 land = in_files and "files" or "overview",
                 select = panel and panel.selected_key or (restore and restore.select),
+                focus = diff_anchor(session) or session.overview_return or session.pending_focus,
             },
         }
     end

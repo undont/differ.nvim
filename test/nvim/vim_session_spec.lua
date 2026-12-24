@@ -373,6 +373,73 @@ describe("restoring a vim session", function()
     end)
 end)
 
+describe("restoring the cursor line", function()
+    after_each(reset)
+
+    -- the last commit changes lines 2 and 8 of both files
+    local edited_repo = fixture.cached(function()
+        local root = vim.fn.tempname()
+        vim.fn.mkdir(root, "p")
+        git(root, "init", "-q")
+        write(root .. "/a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+        write(root .. "/b.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+        git(root, "add", ".")
+        git(root, "commit", "-q", "-m", "first")
+        write(root .. "/a.txt", "1\ntwo\n3\n4\n5\n6\n7\neight\n9\n")
+        write(root .. "/b.txt", "1\ntwo\n3\n4\n5\n6\n7\neight\n9\n")
+        git(root, "commit", "-q", "-am", "second")
+        return root
+    end)
+
+    -- run `:Differ <args>` on a.txt and save with the cursor on the line reading `text`
+    local function save_on(args, text)
+        local root = enter(edited_repo(), "a.txt")
+        dispatch(args)
+        assert.is_true(vim.fn.search("^" .. text .. "$", "cw") > 0)
+        return save(), root
+    end
+
+    for name, args in pairs({
+        diff = { "HEAD~1" },
+        ["file history"] = { "log" },
+        ["range history"] = { "log", "HEAD" },
+    }) do
+        it("lands on a changed line: " .. name, function()
+            load(save_on(args, "eight"))
+            assert.are.equal("eight", vim.fn.getline("."))
+        end)
+    end
+
+    it("lands on the change nearest an unchanged line", function()
+        load(save_on({ "HEAD~1" }, "6"))
+        assert.are.equal("8", vim.fn.getline("."))
+    end)
+
+    it("lands on the nearest change of a file that got shorter", function()
+        local path, root = save_on({ "HEAD~1" }, "eight")
+        write(root .. "/a.txt", "1\nshort\n")
+        load(path)
+        assert.are.equal("2", vim.fn.getline("."))
+        assert.are.same({}, _G.notifs)
+    end)
+
+    it("starts another file on its first change when the saved one is gone", function()
+        local path, root = save_on({ "HEAD~1" }, "eight")
+        git(root, "checkout", "-q", "HEAD~1", "a.txt")
+        load(path)
+        assert.are.same({ "a.txt", "b.txt panel" }, tabs())
+        assert.are.equal("2", vim.fn.getline("."))
+    end)
+
+    it("starts another commit on its first change when the saved one is gone", function()
+        local path, root = save_on({ "log" }, "eight")
+        git(root, "commit", "-q", "--amend", "-m", "amended")
+        load(path)
+        assert.are.equal("amended", History.current().commits[1].subject)
+        assert.are.equal("2", vim.fn.getline("."))
+    end)
+end)
+
 describe("restoring a vim session over a live differ session", function()
     after_each(reset)
 
@@ -432,11 +499,12 @@ describe("restoring a vim session with a pull request", function()
     local real_request = sidecar.request
     local errors ---@type table<string, table>  -- method -> the error it answers with
     local calls ---@type table<string, integer>  -- method -> how often it was asked
+    local files ---@type table[]  -- the PR's files
     local held ---@type function[]|nil  -- get_pr answers, kept back while this is a table
 
     before_each(function()
         errors, calls, held = {}, {}, nil
-        local files = {}
+        files = {}
         for i, path in ipairs({ "x.txt", "y.txt" }) do
             files[i] = { path = path, status = "modified", viewed_state = "UNVIEWED" }
         end
@@ -448,7 +516,10 @@ describe("restoring a vim session with a pull request", function()
                 state = "open",
                 files = files,
             },
-            get_file_versions = { base = { content = "one\n" }, head = { content = "two\n" } },
+            get_file_versions = {
+                base = { content = "one\ntwo\n" },
+                head = { content = "one\n2\n" },
+            },
         }
         sidecar.request = function(method, _params, cb)
             calls[method] = (calls[method] or 0) + 1
@@ -486,7 +557,7 @@ describe("restoring a vim session with a pull request", function()
     end
 
     -- save a.txt, the PR and c.txt in a tab each, with tab `focus` current. the files
-    -- are left on y.txt, the second one
+    -- are left on the first line of y.txt, the second one, above its change
     local function save_pr(land, focus)
         enter(feature_repo(), "a.txt")
         vim.cmd("tabnew c.txt | tabfirst")
@@ -494,6 +565,7 @@ describe("restoring a vim session with a pull request", function()
         if land == "files" then
             Panel.current():goto_path("y.txt", true)
             settle()
+            vim.fn.cursor(1, 1)
         end
         vim.cmd("tabnext " .. focus)
         local path = save()
@@ -509,11 +581,20 @@ describe("restoring a vim session with a pull request", function()
         assert.are.same({}, _G.notifs)
     end)
 
-    it("reopens the files on the selected one, leaving reviews alone", function()
+    it("reopens the files on the selected one and its line, leaving reviews alone", function()
         load(save_pr("files", 2))
         assert.are.same({ "a.txt", "panel y.txt", "c.txt" }, tabs())
+        assert.are.equal("one", vim.fn.getline("."))
         assert.is_nil(calls.start_review)
         assert.is_nil(calls.submit_review)
+    end)
+
+    it("starts another file on its first change when the saved one is gone", function()
+        local path = save_pr("files", 2)
+        table.remove(files, 2)
+        load(path)
+        assert.are.same({ "a.txt", "panel x.txt", "c.txt" }, tabs())
+        assert.are.equal("two", vim.fn.getline("."))
     end)
 
     it("fetches nothing until its tab is entered", function()
@@ -594,7 +675,7 @@ describe("restoring a vim session with a pull request", function()
         assert.are.same({ "a.txt", "a.txt panel", "overview" }, tabs())
     end)
 
-    it("opens on the overview over a live local diff, then on the saved file", function()
+    it("opens on the overview over a live local diff, then once on the saved line", function()
         load(save_pr("files", 1))
         dispatch({})
         vim.cmd("tabnext 3")
@@ -604,6 +685,25 @@ describe("restoring a vim session with a pull request", function()
         pr.view()
         settle()
         assert.are.equal("panel y.txt", tabs()[3])
+        assert.are.equal("one", vim.fn.getline("."))
+
+        pr.current_session().panel:goto_path("x.txt", true)
+        pr.current_session().panel:goto_path("y.txt", true)
+        settle()
+        assert.are.equal("two", vim.fn.getline("."))
+    end)
+
+    it("keeps the line through saves made on the overview", function()
+        load(save_pr("files", 2))
+        pr.overview()
+        settle()
+        load(save())
+        load(save())
+        assert.are.same({ "a.txt", "overview", "c.txt" }, tabs())
+        pr.view()
+        settle()
+        assert.are.equal("panel y.txt", tabs()[2])
+        assert.are.equal("one", vim.fn.getline("."))
     end)
 
     it("gives way to a pull request opened by hand", function()
@@ -628,6 +728,7 @@ describe("restoring a vim session with a pull request", function()
             vim.cmd("tabnext 2")
             settle()
             assert.are.same({ "a.txt", "panel y.txt", "c.txt" }, tabs())
+            assert.are.equal("one", vim.fn.getline("."))
         end)
     end
 

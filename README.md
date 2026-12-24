@@ -322,7 +322,7 @@ The lifecycle verbs act on the active session's PR:
 
 ### Vim sessions
 
-Restoring a vim session (`:mksession`, or a plugin built on it) brings differ's tabs back where they were: local diffs, history and pull requests, each on the file you had selected. They reopen with the arguments you gave them, so `base` or `HEAD~3` resolves afresh. A pull request loads when you enter its tab, and the tab says why if it can't. Cursor position, scroll and folds aren't kept, a panel you moved after opening returns to where it opened, and a merge tool tab is closed instead of restored.
+Restoring a vim session (`:mksession`, or a plugin built on it) brings differ's tabs back where they were: local diffs, history and pull requests, each on the file you had selected. They reopen with the arguments you gave them, so `base` or `HEAD~3` resolves afresh. A pull request loads when you enter its tab, displaying an error if it can't. The cursor comes back at the line you were on, or the nearest change. Scroll and folds aren't kept, a panel you moved after opening returns to where it opened, and a merge tool tab is closed instead of restored.
 
 ### Lua API
 

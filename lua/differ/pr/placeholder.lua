@@ -12,6 +12,7 @@ local M = {}
 ---@field number integer
 ---@field land "overview"|"files"
 ---@field select string|nil  -- the file to land on when entering the files
+---@field focus table|nil  -- the line to land on in it
 ---@field root string|nil  -- the local clone
 
 ---@class differ.pr.Placeholder
@@ -128,6 +129,7 @@ local function replace(held, win, detail)
             land = land,
             restore = {
                 select = opts.select,
+                focus = opts.focus,
                 return_tab = held.return_tab,
             },
         },
