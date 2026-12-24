@@ -713,7 +713,13 @@ describe("history details float", function()
         assert.is_true(config.col + config.width + 2 <= vim.o.columns)
     end
 
-    it("shows the header, message and stat, coloured, sized to its text", function()
+    -- as many rows above the float as between it and the cmdline, an odd one going below
+    local function assert_centred(config)
+        local below = vim.o.lines - vim.o.cmdheight - (config.row + config.height + 2)
+        assert.is_true(below - config.row == 0 or below - config.row == 1)
+    end
+
+    it("shows the header, message and stat, coloured, as tall as its text", function()
         local root = commit_with("subject\n\nbody")
         local sha = vim.trim(git(root, "rev-parse", "HEAD"))
         local win, h = open_details(root)
@@ -724,15 +730,14 @@ describe("history details float", function()
         assert_on_screen(win)
         h:close()
         assert.are.equal(" commit " .. sha:sub(1, 7) .. " ", config.title[1][1])
-        assert.are.equal(" " .. sha, text[1])
-        assert.are.equal(" t <t@t>", text[3])
+        assert.are.same({ " subject", "", " t <t@t>" }, vim.list_slice(text, 1, 3))
+        assert.are.equal(" " .. sha, text[5])
         assert.are.same(
-            { " subject", "", " body", "", " M a.lua  +1 -1", " 1 file changed, +1 -1" },
-            vim.list_slice(text, 6)
+            { "", " body", "", " 1 file changed, +1 -1", " M a.lua  +1 -1" },
+            vim.list_slice(text, 7)
         )
         assert.are.equal(#text, config.height)
-        assert.are.equal(#sha + 2, config.width)
-        assert.are.equal("differPanelDir", marks[1][4].hl_group)
+        assert.are.equal("differHistoryHeading", marks[1][4].hl_group)
     end)
 
     it("wraps a line longer than the editor and shows all of it", function()
@@ -747,17 +752,55 @@ describe("history details float", function()
         assert.are.equal(rows, height)
     end)
 
-    it("sizes a multibyte message by display width", function()
+    it("doesn't wrap a multibyte line that fits by display width", function()
         vim.o.columns, vim.o.lines = 100, 40
-        local win, h = open_details(commit_with(("日本"):rep(15)))
-        local width, height = vim.api.nvim_win_get_width(win), vim.api.nvim_win_get_height(win)
+        local win, h = open_details(commit_with(("日本"):rep(20)))
+        local height = vim.api.nvim_win_get_height(win)
         local count = vim.api.nvim_buf_line_count(0)
         h:close()
-        assert.are.equal(60 + 2, width)
         assert.are.equal(count, height)
     end)
 
-    it("caps a tall commit to the editor and scrolls to its end", function()
+    it("keeps its width and column whatever the commit, centred on its height", function()
+        vim.o.columns, vim.o.lines = 160, 50
+        local configs = {}
+        for i, message in ipairs({ "s", ("word "):rep(70) .. ("\nline"):rep(90) }) do
+            local win, h = open_details(commit_with(message))
+            assert_on_screen(win)
+            configs[i] = vim.api.nvim_win_get_config(win)
+            assert_centred(configs[i])
+            h:close()
+        end
+        local short, tall = configs[1], configs[2]
+        assert.are.equal(100, short.width)
+        assert.are.equal(100, tall.width)
+        assert.are.equal(short.col, tall.col)
+        assert.is_true(short.height < tall.height)
+        assert.are.equal(0.8 * 50, tall.height + 2)
+    end)
+
+    it("takes the room a narrow editor has, and follows a resize", function()
+        vim.o.columns, vim.o.lines = 60, 30
+        local win, h = open_details(commit_with(("word "):rep(70)))
+        assert_on_screen(win)
+        local narrow = vim.api.nvim_win_get_config(win)
+        assert_centred(narrow)
+        vim.o.columns, vim.o.lines = 160, 50
+        vim.api.nvim_exec_autocmds("VimResized", {})
+        assert_on_screen(win)
+        local wide = vim.api.nvim_win_get_config(win)
+        assert_centred(wide)
+        local rows = vim.api.nvim_win_text_height(win, {}).all
+        h:close()
+        assert.are.equal(60 - 2, narrow.width)
+        assert.are.equal(0, narrow.col)
+        assert.are.equal(100, wide.width)
+        assert.are.equal((160 - 102) / 2, wide.col)
+        assert.are.equal(rows, wide.height)
+        assert.is_true(wide.height < narrow.height)
+    end)
+
+    it("caps a tall commit below the editor's height and scrolls to its end", function()
         vim.o.columns, vim.o.lines = 80, 20
         local win, h = open_details(commit_with("subject\n\n" .. ("line\n"):rep(60)))
         assert_on_screen(win)
@@ -765,57 +808,70 @@ describe("history details float", function()
         vim.cmd("normal! G")
         local bottom, count = vim.fn.line("w$"), vim.api.nvim_buf_line_count(0)
         h:close()
-        assert.are.equal(20 - vim.o.cmdheight - 2, height)
+        assert.are.equal(0.8 * 20 - 2, height)
         assert.are.equal(count, bottom)
     end)
 
-    -- the hint in the bottom border, or nil without one. WinScrolled only fires from the
+    -- the hint in the bottom border, or nil without one. CursorMoved only fires from the
     -- main loop, so it is raised by hand
     local function hint(win)
-        vim.api.nvim_exec_autocmds("WinScrolled", { pattern = tostring(win) })
+        vim.api.nvim_exec_autocmds("CursorMoved", { buffer = vim.api.nvim_win_get_buf(win) })
         local footer = vim.api.nvim_win_get_config(win).footer
         return footer and footer[1] and vim.trim(footer[1][1]) or nil
     end
 
-    it("counts the rows down to the last visible one, only when some are hidden", function()
+    it("counts the cursor's line, only when some text is hidden", function()
         vim.o.columns, vim.o.lines = 80, 20
         local win, h = open_details(commit_with("subject\n\n" .. ("line\n"):rep(60)))
-        local rows, height = vim.api.nvim_buf_line_count(0), vim.api.nvim_win_get_height(win)
+        local count = vim.api.nvim_buf_line_count(0)
         local config = vim.api.nvim_win_get_config(win)
-        local top = hint(win)
-        vim.cmd('execute "normal! 3\\<C-e>"')
-        local scrolled = hint(win)
+        vim.cmd("normal! j")
+        local below, topline = hint(win), vim.fn.line("w0")
         vim.cmd("normal! G")
-        local bottom = hint(win)
-        vim.o.lines = rows + 10
+        local last = hint(win)
+        vim.o.lines = count * 2
         vim.api.nvim_exec_autocmds("VimResized", {})
         local roomy = hint(win)
         assert_on_screen(win)
         h:close()
         assert.are.equal("right", config.footer_pos)
-        assert.are.equal(("%d/%d"):format(height, rows), top)
-        assert.are.equal(("%d/%d"):format(height + 3, rows), scrolled)
-        assert.are.equal(("%d/%d"):format(rows, rows), bottom)
+        assert.are.equal((" 1/%d "):format(count), config.footer[1][1])
+        assert.are.equal(1, topline)
+        assert.are.equal(("2/%d"):format(count), below)
+        assert.are.equal(("%d/%d"):format(count, count), last)
         assert.is_nil(roomy)
     end)
 
-    it("counts wrapped rows, inside a line taller than the float too", function()
+    it("follows a scroll while another window has the focus", function()
+        vim.o.columns, vim.o.lines = 80, 20
+        local win, h = open_details(commit_with("subject\n\n" .. ("line\n"):rep(60)))
+        local count = vim.api.nvim_buf_line_count(0)
+        vim.api.nvim_set_current_win(h.winid)
+        vim.api.nvim_win_set_cursor(win, { 5, 0 })
+        vim.api.nvim_exec_autocmds("WinScrolled", { pattern = tostring(win) })
+        local footer = vim.api.nvim_win_get_config(win).footer
+        vim.api.nvim_win_close(win, true)
+        h:close()
+        assert.are.equal((" 5/%d "):format(count), footer[1][1])
+    end)
+
+    it("counts a wrapped line once, taller than the float too", function()
         vim.o.columns, vim.o.lines = 40, 12
         local win, h = open_details(commit_with(("word "):rep(200) .. "last"))
+        local count = vim.api.nvim_buf_line_count(0)
         local rows = vim.api.nvim_win_text_height(win, {}).all
-        local height = vim.api.nvim_win_get_height(win)
-        local seen = { hint(win) }
-        for _ = 1, 12 do
-            vim.cmd('execute "normal! \\<C-e>"')
-            seen[#seen + 1] = hint(win)
-        end
-        vim.cmd("normal! G$")
-        local bottom = hint(win)
+        local message = vim.fn.search("word", "n")
+        vim.api.nvim_win_set_cursor(win, { message, 0 })
+        local first = hint(win)
+        vim.cmd("normal! 10gj")
+        local further = hint(win)
+        vim.cmd("normal! j")
+        local after = hint(win)
         h:close()
-        for i, value in ipairs(seen) do
-            assert.are.equal(("%d/%d"):format(height + i - 1, rows), value)
-        end
-        assert.are.equal(("%d/%d"):format(rows, rows), bottom)
+        assert.is_true(rows > count)
+        assert.are.equal(("%d/%d"):format(message, count), first)
+        assert.are.equal(first, further)
+        assert.are.equal(("%d/%d"):format(message + 1, count), after)
     end)
 
     it("leaves no autocmds behind, however it closes", function()
@@ -836,7 +892,7 @@ describe("history details float", function()
         for route, close in pairs(routes) do
             local win, h = open_details(repo_with_history())
             local group = "differ.history.details." .. win
-            assert.are.equal(3, #vim.api.nvim_get_autocmds({ group = group }))
+            assert.are.equal(4, #vim.api.nvim_get_autocmds({ group = group }))
             close()
             vim.wait(500, function()
                 return not vim.api.nvim_win_is_valid(win)
@@ -874,7 +930,8 @@ describe("history details float", function()
             text = vim.api.nvim_buf_get_lines(0, 0, -1, false)
         end)
         h:close()
-        assert.are.equal(" subject", text[#text])
+        assert.are.equal(" subject", text[1])
+        assert.are.equal(" HEAD -> main", text[#text])
     end)
 end)
 

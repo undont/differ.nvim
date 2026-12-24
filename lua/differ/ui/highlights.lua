@@ -39,6 +39,8 @@ local LINKS = {
     -- the ref-decoration tag in branch-range mode
     differHistoryAuthor = { link = "Identifier" },
     differHistoryRef = { link = "Special" },
+    -- the commit details float's subject and stat totals
+    differHistoryHeading = { bold = true },
     -- overview page: the title rides the theme Title; the meta/body/verdict/author
     -- groups are palette-derived in overview_groups
     differOverviewTitle = { link = "Title" },

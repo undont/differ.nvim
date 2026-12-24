@@ -193,12 +193,11 @@ describe(":Differ log <range> (branch-range history)", function()
         local text = vim.api.nvim_buf_get_lines(0, 0, -1, false)
         local expanded = h:_is_expanded(2)
         h:close()
-        assert.are.same({
-            " c5: move c",
-            "",
-            " R c.lua => d.lua  +0 -0",
-            " 1 file changed, +0 -0",
-        }, vim.list_slice(text, #text - 3))
+        assert.are.equal(" c5: move c", text[1])
+        assert.are.same(
+            { "", " 1 file changed, +0 -0", " R c.lua => d.lua  +0 -0" },
+            vim.list_slice(text, #text - 2)
+        )
         assert.is_false(expanded)
     end)
 

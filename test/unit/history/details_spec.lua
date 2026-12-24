@@ -53,54 +53,116 @@ local function painted(lines, spans)
     return out
 end
 
-local function row_of(entry, max)
-    return build(commit(), read({ message = "" }), { entry }, { max = max })[5]
+local function matching(list, pattern)
+    local out = {}
+    for _, s in ipairs(list) do
+        if s:find(pattern) then
+            out[#out + 1] = s
+        end
+    end
+    return out
 end
 
+-- the last line of the float for a commit of `entry` alone
+local function row_of(entry, max)
+    local lines = build(commit(), read({ message = "" }), { entry }, { max = max })
+    return lines[#lines]
+end
+
+local HEADER = {
+    " Ada <ada@example.com>",
+    " Wed 23 Dec 2026 22:42:20 +0000",
+    " " .. SHA,
+}
+
 describe("history.details.build", function()
-    it("lists the header, the message and the stat", function()
+    it("lists the subject, the header, the body and the stat", function()
         local lines, spans = build(
             commit({ refs = "HEAD -> main" }),
             read(),
             { file("M", "README.md", 4, 0), file("A", "doc/differ.txt", 12, 3) }
         )
         assert.are.same({
-            " " .. SHA,
-            " HEAD -> main",
-            " Ada <ada@example.com>",
-            " Wed 23 Dec 2026 22:42:20 +0000",
-            "",
             " subject",
+            "",
+            HEADER[1],
+            HEADER[2],
+            HEADER[3],
+            " HEAD -> main",
             "",
             " body",
             "",
+            " 2 files changed, +16 -3",
             " M README.md       +4 -0",
             " A doc/differ.txt  +12 -3",
-            " 2 files changed, +16 -3",
         }, lines)
         assert.are.same({
-            "differPanelDir:" .. SHA,
-            "differHistoryRef:HEAD -> main",
-            "differHistoryAuthor:Ada <ada@example.com>",
+            "differHistoryHeading:subject",
+            "differHistoryAuthor:Ada",
+            "differPanelHelp: <ada@example.com>",
             "differPanelHelp:Wed 23 Dec 2026 22:42:20 +0000",
+            "differPanelHelp:" .. SHA,
+            "differHistoryRef:HEAD -> main",
+            "differHistoryHeading:2 files changed, +16 -3",
+            "differPanelCountAdd:+16",
+            "differPanelCountDelete:-3",
             "differPanelModify:M",
             "differPanelCountAdd:+4",
             "differPanelCountDelete:-0",
             "differPanelAdd:A",
             "differPanelCountAdd:+12",
             "differPanelCountDelete:-3",
-            "differPanelCountAdd:+16",
-            "differPanelCountDelete:-3",
         }, painted(lines, spans))
     end)
 
-    it("names the parents of a merge only", function()
-        local merge = build(commit(), read({ parents = { "aaaa111", "bbbb222" } }))
-        assert.are.equal(" Merge: aaaa111 bbbb222", merge[2])
-        assert.are.equal(" Ada <ada@example.com>", build(commit(), read())[2])
+    it("goes from the header to the stat when there is no body", function()
+        local lines = build(commit(), read({ message = "subject" }), { file("M", "a", 1, 1) })
+        assert.are.same({
+            " subject",
+            "",
+            HEADER[1],
+            HEADER[2],
+            HEADER[3],
+            "",
+            " 1 file changed, +1 -1",
+            " M a  +1 -1",
+        }, lines)
     end)
 
-    it("leaves the stat and its blank out when no files are listed", function()
+    it("names the parents of a merge, dim, between the hash and the refs", function()
+        local lines, spans =
+            build(commit({ refs = "main" }), read({ parents = { "aaaa111", "bbbb222" } }))
+        assert.are.same({ HEADER[3], " Merge: aaaa111 bbbb222", " main" }, {
+            lines[5],
+            lines[6],
+            lines[7],
+        })
+        assert.are.equal("differPanelHelp:Merge: aaaa111 bbbb222", painted(lines, spans)[6])
+    end)
+
+    it("takes the message's first paragraph as the subject and keeps the body verbatim", function()
+        local message = "\none\ntwo\n\n \nthree\n  four\n\n\n\nfive\n \n\n"
+        local lines, spans = build(commit(), read({ message = message }))
+        assert.are.same({
+            " one",
+            " two",
+            "",
+            HEADER[1],
+            HEADER[2],
+            HEADER[3],
+            "",
+            " three",
+            "   four",
+            "",
+            "",
+            "",
+            " five",
+        }, lines)
+        local headings = matching(painted(lines, spans), "^differHistoryHeading:")
+        assert.are.same({ "differHistoryHeading:one", "differHistoryHeading:two" }, headings)
+    end)
+
+    it("leaves the stat out when no files are listed", function()
         local lines = build(commit(), read())
         assert.are.equal(" body", lines[#lines])
     end)
@@ -108,20 +170,19 @@ describe("history.details.build", function()
     it("shows what the log list holds when the details can't be read", function()
         local lines = build(commit({ refs = "tag: v1" }), nil, { file("M", "a", 1, 1) })
         assert.are.same({
-            " " .. SHA,
-            " tag: v1",
-            " Ada",
-            "",
             " subject",
             "",
-            " M a  +1 -1",
+            " Ada",
+            " " .. SHA,
+            " tag: v1",
+            "",
             " 1 file changed, +1 -1",
+            " M a  +1 -1",
         }, lines)
     end)
 
-    it("leaves out an empty message", function()
-        local lines = build(commit(), read({ message = "" }))
-        assert.are.equal(3, #lines)
+    it("starts at the author when the message is empty", function()
+        assert.are.same(HEADER, (build(commit(), read({ message = "" }))))
     end)
 
     it("aligns the counts by display width", function()
@@ -135,8 +196,8 @@ describe("history.details.build", function()
                 end,
             }
         )
-        assert.are.equal(" M 日本    +1 -0", lines[5])
-        assert.are.equal(" M abcdef  +2 -0", lines[6])
+        assert.are.equal(" M 日本    +1 -0", lines[6])
+        assert.are.equal(" M abcdef  +2 -0", lines[7])
     end)
 
     it("keeps a path too long for the width from widening the column", function()
@@ -147,8 +208,8 @@ describe("history.details.build", function()
             { file("M", long, 1, 0), file("M", "abc", 2, 0) },
             { max = 30 }
         )
-        assert.are.equal(" M " .. long .. "  +1 -0", lines[5])
-        assert.are.equal(" M abc  +2 -0", lines[6])
+        assert.are.equal(" M " .. long .. "  +1 -0", lines[6])
+        assert.are.equal(" M abc  +2 -0", lines[7])
     end)
 
     it("shows a rename as git show --stat does", function()

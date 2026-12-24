@@ -5,6 +5,13 @@ local text = require("differ.util.text")
 
 local M = {}
 
+local WIDTH = 100 -- text columns, fewer when the editor is narrower
+local MAX_HEIGHT = 0.8 -- of the editor's height, border included
+local BORDER = 2 -- both sides
+
+local HEADING = "differHistoryHeading"
+local DIM = "differPanelHelp"
+
 -- file-row status letter colours (mirrors the file panel's palette)
 ---@type table<string, string>
 M.STATUS_HL = {
@@ -17,6 +24,10 @@ M.STATUS_HL = {
 }
 
 ---@alias differ.history.Segment { [1]: string, [2]: string|nil } -- text, highlight group
+
+---@class differ.history.Row
+---@field [integer] differ.history.Segment
+---@field hl? string -- a group under the segments' own, over the whole row
 
 ---@class differ.history.Span
 ---@field row integer     -- 0-based
@@ -82,12 +93,12 @@ local function counts(add, del)
     return { "+" .. add, "differPanelCountAdd" }, { " " }, { "-" .. del, "differPanelCountDelete" }
 end
 
--- the stat rows: one per file with the counts in a column, then the totals. a path too
+-- the stat rows: the totals, then one per file with the counts in a column. a path too
 -- long for its row to fit `max` columns doesn't widen the column
 ---@param files differ.FileEntry[]
 ---@param width fun(s: string): integer
 ---@param max integer
----@return differ.history.Segment[][]
+---@return differ.history.Row[]
 local function stat_rows(files, width, max)
     local cells, path_width = {}, 0
     local add, del = 0, 0
@@ -102,40 +113,73 @@ local function stat_rows(files, width, max)
         add, del = add + entry.additions, del + entry.deletions
     end
 
-    local rows = {}
+    local rows = {
+        { hl = HEADING, { text.plural(#files, "file") .. " changed, " }, counts(add, del) },
+    }
     for i, entry in ipairs(files) do
         local cell = cells[i]
         local gap = math.max(path_width - cell.width, 0) + 2
-        rows[i] = {
+        rows[#rows + 1] = {
             { entry.status, M.STATUS_HL[entry.status] or "differPanelModify" },
             { " " .. cell.label .. (" "):rep(gap) },
             counts(entry.additions, entry.deletions),
         }
     end
-    rows[#rows + 1] = { { text.plural(#files, "file") .. " changed, " }, counts(add, del) }
     return rows
 end
 
 ---@param commit differ.git.Commit
 ---@param details differ.git.CommitDetails|nil
----@return differ.history.Segment[][]
+---@return differ.history.Row[]
 local function header_rows(commit, details)
-    local rows = { { { commit.sha, "differPanelDir" } } }
+    local rows = {}
+    if details then
+        rows[1] = {
+            { details.author, "differHistoryAuthor" },
+            { (" <%s>"):format(details.email), DIM },
+        }
+        rows[2] = { { details.date, DIM } }
+    else
+        rows[1] = { { commit.author, "differHistoryAuthor" } }
+    end
+    rows[#rows + 1] = { { commit.sha, DIM } }
+    if details and #details.parents > 1 then
+        rows[#rows + 1] = { { "Merge: " .. table.concat(details.parents, " "), DIM } }
+    end
     if commit.refs ~= "" then
         rows[#rows + 1] = { { commit.refs, "differHistoryRef" } }
     end
-    if not details then
-        rows[#rows + 1] = { { commit.author, "differHistoryAuthor" } }
-        return rows
-    end
-    if #details.parents > 1 then
-        rows[#rows + 1] =
-            { { "Merge: " }, { table.concat(details.parents, " "), "differPanelDir" } }
-    end
-    local author = ("%s <%s>"):format(details.author, details.email)
-    rows[#rows + 1] = { { author, "differHistoryAuthor" } }
-    rows[#rows + 1] = { { details.date, "differPanelHelp" } }
     return rows
+end
+
+-- the subject is the message's first paragraph, as git reads it. the body is verbatim
+-- but for the blank lines around it
+---@param message string
+---@return differ.history.Row[] subject, differ.history.Row[] body
+local function message_rows(message)
+    local lines = text.to_lines(message)
+    local function blank(i)
+        return not lines[i]:find("%S")
+    end
+    local i, last = 1, #lines
+    while last > 0 and blank(last) do
+        last = last - 1
+    end
+    while i <= last and blank(i) do
+        i = i + 1
+    end
+    local subject, body = {}, {}
+    while i <= last and not blank(i) do
+        subject[#subject + 1] = { hl = HEADING, { lines[i] } }
+        i = i + 1
+    end
+    while i <= last and blank(i) do
+        i = i + 1
+    end
+    for j = i, last do
+        body[#body + 1] = lines[j] ~= "" and { { lines[j] } } or {}
+    end
+    return subject, body
 end
 
 -- the float's lines and highlights. without `details` it shows what the log list holds
@@ -145,17 +189,14 @@ end
 ---@param opts differ.history.BuildOpts
 ---@return string[] lines, differ.history.Span[] spans
 function M.build(commit, details, files, opts)
-    local rows = header_rows(commit, details)
-    local message = text.to_lines(details and details.message or commit.subject)
-    if #message > 0 then
-        rows[#rows + 1] = {}
-    end
-    for _, line in ipairs(message) do
-        rows[#rows + 1] = line ~= "" and { { line } } or {}
-    end
-    if #files > 0 then
-        rows[#rows + 1] = {}
-        for _, row in ipairs(stat_rows(files, opts.width, opts.max)) do
+    local subject, body = message_rows(details and details.message or commit.subject)
+    local stat = #files > 0 and stat_rows(files, opts.width, opts.max) or {}
+    local rows = {} ---@type differ.history.Row[]
+    for _, block in ipairs({ subject, header_rows(commit, details), body, stat }) do
+        if #rows > 0 and #block > 0 then
+            rows[#rows + 1] = {}
+        end
+        for _, row in ipairs(block) do
             rows[#rows + 1] = row
         end
     end
@@ -163,12 +204,17 @@ function M.build(commit, details, files, opts)
     local lines, spans = {}, {}
     for i, row in ipairs(rows) do
         local line = #row > 0 and " " or ""
+        local first = #spans + 1
         for _, segment in ipairs(row) do
             local col = #line
             line = line .. segment[1]
             if segment[2] then
                 spans[#spans + 1] = { row = i - 1, col = col, end_col = #line, hl = segment[2] }
             end
+        end
+        if row.hl then
+            -- of two marks on the same text, the later one's colour shows
+            table.insert(spans, first, { row = i - 1, col = 1, end_col = #line, hl = row.hl })
         end
         lines[i] = line
     end
@@ -207,28 +253,23 @@ local function wrap_text(win)
     set_wo(win, "foldenable", false)
 end
 
--- the most text columns and rows a bordered float has room for above the cmdline
----@return integer width, integer height
-local function available()
-    local border = 2
-    return math.max(vim.o.columns - border, 1), math.max(vim.o.lines - vim.o.cmdheight - border, 1)
+-- the float's text width and the most text rows it may take at this editor size
+---@return integer width, integer max_height
+local function area()
+    local rows = vim.o.lines - vim.o.cmdheight
+    local outer_height = math.min(math.floor(vim.o.lines * MAX_HEIGHT), rows)
+    return math.max(math.min(WIDTH, vim.o.columns - BORDER), 1), math.max(outer_height - BORDER, 1)
 end
 
--- " last visible row/total rows ", counting wrapped rows, or "" when they all fit
+-- " cursor line/total lines ", or "" when the whole text is visible
 ---@param win integer
 ---@return string
 local function position(win)
-    local total = vim.api.nvim_win_text_height(win, {}).all
-    local height = vim.api.nvim_win_get_height(win)
-    if total <= height then
+    if vim.api.nvim_win_text_height(win, {}).all <= vim.api.nvim_win_get_height(win) then
         return ""
     end
-    local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
-    local above = math.floor(view.skipcol / vim.api.nvim_win_get_width(win))
-    if view.topline > 1 then
-        above = above + vim.api.nvim_win_text_height(win, { end_row = view.topline - 2 }).all
-    end
-    return (" %d/%d "):format(math.min(above + height, total), total)
+    local total = vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(win))
+    return (" %d/%d "):format(vim.api.nvim_win_get_cursor(win)[1], total)
 end
 
 ---@param win integer
@@ -236,39 +277,42 @@ local function show_position(win)
     vim.api.nvim_win_set_config(win, { footer = position(win), footer_pos = "right" })
 end
 
--- size the float to its text, capped to the editor, and centre it
+-- size the float for the editor, as tall as its text up to the cap, and centre it above
+-- the cmdline
 ---@param win integer
----@param text_width integer
-local function fit(win, text_width)
-    local max_width, max_height = available()
-    local width = math.min(text_width, max_width)
+local function fit(win)
+    local width, max_height = area()
     vim.api.nvim_win_set_width(win, width) -- the wrapped height depends on it
     local height = math.min(vim.api.nvim_win_text_height(win, {}).all, max_height)
+    local rows = vim.o.lines - vim.o.cmdheight
     vim.api.nvim_win_set_config(win, {
         relative = "editor",
         width = width,
         height = height,
-        row = math.floor((max_height - height) / 2),
-        col = math.floor((max_width - width) / 2),
+        row = math.max(math.floor((rows - height - BORDER) / 2), 0),
+        col = math.max(math.floor((vim.o.columns - width - BORDER) / 2), 0),
     })
     show_position(win)
 end
 
 ---@param win integer
----@param text_width integer
-local function follow(win, text_width)
+---@param buf integer
+local function follow(win, buf)
     local group = vim.api.nvim_create_augroup("differ.history.details." .. win, { clear = true })
+    local function update()
+        show_position(win)
+    end
+    vim.api.nvim_create_autocmd("CursorMoved", { group = group, buffer = buf, callback = update })
+    -- the mouse wheel over an unfocused float moves its cursor without CursorMoved
     vim.api.nvim_create_autocmd("WinScrolled", {
         group = group,
         pattern = tostring(win),
-        callback = function()
-            show_position(win)
-        end,
+        callback = update,
     })
     vim.api.nvim_create_autocmd("VimResized", {
         group = group,
         callback = function()
-            fit(win, text_width)
+            fit(win)
         end,
     })
     vim.api.nvim_create_autocmd("WinClosed", {
@@ -285,25 +329,21 @@ end
 ---@param files differ.FileEntry[]
 function M.open(commit, details, files)
     local win_util = require("differ.util.win")
-    local display_width = vim.fn.strdisplaywidth
+    local width = area()
     local lines, spans = M.build(commit, details, files, {
-        width = display_width,
-        max = available() - 1,
+        width = vim.fn.strdisplaywidth,
+        max = width - 1,
     })
-
-    local title = (" commit %s "):format(commit.short)
-    local text_width = display_width(title)
-    for _, line in ipairs(lines) do
-        text_width = math.max(text_width, display_width(line) + 1)
-    end
 
     local origin = vim.api.nvim_get_current_win()
     local buf = create_buf(lines, spans)
-    local win = win_util.open_centred(buf, text_width, 1, { title = title })
+    local win = win_util.open_centred(buf, width, 1, {
+        title = (" commit %s "):format(commit.short),
+    })
     win_util.hand_off(win, buf, origin)
     wrap_text(win)
-    fit(win, text_width)
-    follow(win, text_width)
+    fit(win)
+    follow(win, buf)
 
     for _, lhs in ipairs({ "q", "<Esc>" }) do
         vim.keymap.set("n", lhs, function()
