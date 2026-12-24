@@ -2333,8 +2333,11 @@ describe(":Differ panel (zero-hunk entries)", function()
         p:close()
     end)
 
-    -- a clean filter that drops SECRET lines: an edit to one leaves status listing the
-    -- file with no diff behind it
+    local UNLISTED = "this git's status doesn't list a clean-filtered edit"
+
+    -- a clean filter that drops SECRET lines, with an edit to one: no diff behind it, and
+    -- `listed` is whether status lists the file anyway, which depends on the git version
+    ---@return string root, boolean listed
     local function clean_filtered_repo()
         local root = fresh_repo()
         git(root, "config", "filter.drop.clean", "grep -v SECRET")
@@ -2345,11 +2348,14 @@ describe(":Differ panel (zero-hunk entries)", function()
         git(root, "commit", "-q", "-m", "filtered")
         write(root .. "/f.txt", "a\nSECRET\nb\n")
         vim.cmd.edit(root .. "/f.txt")
-        return root
+        return root, git(root, "status", "--porcelain=v1") ~= ""
     end
 
     it("opens a clean-filtered edit with no content change on a notice", function()
-        local root = clean_filtered_repo()
+        local root, listed = clean_filtered_repo()
+        if not listed then
+            return pending(UNLISTED)
+        end
         local p, v = open_only_entry(root)
         local row = file_line(p, "f.txt")
         p:close()
@@ -2358,7 +2364,10 @@ describe(":Differ panel (zero-hunk entries)", function()
     end)
 
     it("s on a clean-filtered no-op row clears it", function()
-        local root = clean_filtered_repo()
+        local root, listed = clean_filtered_repo()
+        if not listed then
+            return pending(UNLISTED)
+        end
         local p, v = open_only_entry(root)
         v:stage_hunk()
         local status = git(root, "status", "--porcelain=v1")
@@ -2372,6 +2381,7 @@ describe(":Differ panel (zero-hunk entries)", function()
 
     it("still refuses a clean-filtered entry committed outside differ", function()
         local root = clean_filtered_repo()
+        write(root .. "/f.txt", "a\nc\n") -- a real edit, so every git lists the file
         git_src.panel({})
         local p = assert(Panel.current())
         write(root .. "/f.txt", "a\nSECRET\nc\n")
