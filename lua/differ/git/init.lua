@@ -500,20 +500,20 @@ function M.model(source, root, file, head)
     return model
 end
 
--- the full commit message (subject + body) for `sha`, for the history details
--- float, or nil when the read failed, which is reported. read on demand (a keypress),
--- so a synchronous local git call is fine
+-- who wrote `sha`, when, its parents and full message, for the history details float.
+-- nil when the read failed, which is reported
 ---@param root string
 ---@param sha string
----@return string|nil
-function M.commit_message(root, sha)
-    local out, err = git({ "show", "-s", "--format=%B", sha }, root)
-    if not out then
-        local lead = ("couldn't read %s's message"):format(sha:sub(1, 7))
+---@return differ.git.CommitDetails|nil
+function M.commit_details(root, sha)
+    local out, err = git(log.details_args(sha), root)
+    local details = out and log.parse_details(out)
+    if not details then
+        local lead = ("couldn't read %s's details"):format(sha:sub(1, 7))
         notify(exec.with_stderr(lead, err), vim.log.levels.ERROR)
         return nil
     end
-    return chomp(out)
+    return details
 end
 
 -- the current branch name (for the buffer statusline), or nil on a detached HEAD
@@ -2452,6 +2452,20 @@ local function supersede_local_session()
     end
 end
 
+-- M.commit_files for a history session: nil when the listing failed, which is reported
+---@param root string
+---@param commit differ.git.Commit
+---@return differ.FileEntry[]|nil
+local function list_commit_files(root, commit)
+    local files, err = M.commit_files(root, commit.sha)
+    if err then
+        local lead = ("couldn't list %s's files"):format(commit.short)
+        notify(exec.with_stderr(lead, err), vim.log.levels.ERROR)
+        return nil
+    end
+    return files
+end
+
 -- :Differ log [path] / the `dh` verb: single-file history. lists the file's
 -- commits in a dedicated history panel; selecting/stepping a commit re-sources the
 -- one driven View to that commit vs its parent. read-only (no staging). `opts.path`
@@ -2527,8 +2541,11 @@ function M.history(opts)
         position = opts.position or hist_cfg.position,
         height = hist_cfg.height,
         width = hist_cfg.width,
-        commit_message = function(commit)
-            return M.commit_message(root, commit.sha)
+        commit_details = function(commit)
+            return M.commit_details(root, commit.sha)
+        end,
+        expand = function(commit)
+            return list_commit_files(root, commit)
         end,
         on_select = function(commit)
             local model, parent_err = model_for(commit)
@@ -2612,16 +2629,11 @@ function M.range_history(opts)
         position = opts.position or hist_cfg.position,
         height = hist_cfg.height,
         width = hist_cfg.width,
-        commit_message = function(commit)
-            return M.commit_message(root, commit.sha)
+        commit_details = function(commit)
+            return M.commit_details(root, commit.sha)
         end,
         expand = function(commit)
-            local files, list_err = M.commit_files(root, commit.sha)
-            if list_err then
-                local lead = ("couldn't list %s's files"):format(commit.short)
-                notify(exec.with_stderr(lead, list_err), vim.log.levels.ERROR)
-            end
-            return files
+            return list_commit_files(root, commit)
         end,
         on_file = function(commit, entry)
             local parent, parent_err = parent_or_empty(root, commit.sha)

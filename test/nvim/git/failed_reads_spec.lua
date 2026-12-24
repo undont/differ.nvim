@@ -152,12 +152,13 @@ describe("failed reads", function()
         p:close()
     end)
 
-    it("reports a commit message it can't read", function()
+    it("reports commit details it can't read", function()
         local root = fresh_repo()
         _G.notifs = {}
-        assert.is_nil(git_src.commit_message(root, "0123456789abcdef"))
-        local msg = _G.notifs[#_G.notifs].msg
-        assert.is_truthy(msg:find("couldn't read 0123456's message", 1, true))
+        assert.is_nil(git_src.commit_details(root, "0123456789abcdef"))
+        local last = _G.notifs[#_G.notifs]
+        assert.is_truthy(last.msg:find("couldn't read 0123456's details", 1, true))
+        assert.are.equal(vim.log.levels.ERROR, last.level)
     end)
 
     it("reads no branch in a repo with no commits, quietly", function()

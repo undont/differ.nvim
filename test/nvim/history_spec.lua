@@ -98,6 +98,47 @@ describe("git.log_commits", function()
     end)
 end)
 
+describe("git.commit_details", function()
+    -- an empty commit authored in `date`'s timezone
+    local function commit_at(root, date, message)
+        git(root, "commit", "-q", "--allow-empty", "--date=" .. date, "-m", message)
+    end
+
+    it("reads the author, email, date and whole message", function()
+        local root = repo_with_history()
+        commit_at(root, "2026-12-03T02:42:20+0900", "subject\n\nfirst\n\nsecond")
+        local parent = git(root, "rev-parse", "--short", "HEAD~1"):gsub("%s+$", "")
+        assert.are.same({
+            author = "t",
+            email = "t@t",
+            date = "Thu 3 Dec 2026 02:42:20 +0900",
+            parents = { parent },
+            message = "subject\n\nfirst\n\nsecond",
+        }, git_src.commit_details(root, "HEAD"))
+    end)
+
+    it("ignores the user's log.date and log.showSignature", function()
+        local root = repo_with_history()
+        commit_at(root, "2026-12-23T22:42:20-0500", "s")
+        git(root, "config", "log.date", "relative")
+        git(root, "config", "log.showSignature", "true")
+        local details = assert(git_src.commit_details(root, "HEAD"))
+        assert.are.equal("Wed 23 Dec 2026 22:42:20 -0500", details.date)
+        assert.are.equal("t", details.author)
+    end)
+
+    it("lists a merge's parents, first parent first", function()
+        local root = repo_with_history()
+        git(root, "checkout", "-q", "-b", "side", "HEAD~1")
+        commit_at(root, "2026-12-23T22:42:20+0000", "side")
+        git(root, "checkout", "-q", "main")
+        git(root, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+        local parents = vim.split(vim.trim(git(root, "show", "-s", "--format=%p")), " ")
+        assert.are.equal(2, #parents)
+        assert.are.same(parents, git_src.commit_details(root, "HEAD").parents)
+    end)
+end)
+
 describe(":Differ log (single-file history)", function()
     it("opens the history panel and the newest commit's diff", function()
         local root = repo_with_history()
@@ -164,6 +205,66 @@ describe(":Differ log (single-file history)", function()
         assert.is_truthy(text:find("a body paragraph explaining why", 1, true))
         vim.api.nvim_win_close(0, true)
         h:close()
+    end)
+
+    it("lists every file of a commit, leaving the rows one per commit", function()
+        local root = repo_with_history()
+        write(root .. "/a.lua", V1)
+        write(root .. "/b.lua", "b\n")
+        git(root, "add", "a.lua", "b.lua")
+        git(root, "commit", "-q", "-m", "v4: two files")
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.history({})
+        local h = History.current()
+        local paths = vim.tbl_map(function(e)
+            return e.status .. " " .. e.path
+        end, h:_files(1))
+        h:render()
+        local rows = #h.lines
+        h:close()
+        assert.are.same({ "M a.lua", "A b.lua" }, paths)
+        assert.are.equal(2 + 4, rows)
+    end)
+
+    it("reports a file listing that failed and reads it again next time", function()
+        local root = repo_with_history()
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.history({})
+        local h = History.current()
+        _G.notifs = {}
+        local listing = function(args)
+            return vim.tbl_contains(args, "--name-status")
+        end
+        local failed
+        require("test.nvim.git.helpers").failing_git(listing, "fatal: stub", function()
+            failed = h:_files(1)
+        end)
+        local last = _G.notifs[#_G.notifs]
+        local reread = h:_files(1)
+        h:close()
+        assert.are.same({}, failed)
+        assert.is_truthy(last.msg:find("couldn't list [%x]+'s files: fatal: stub"))
+        assert.are.equal(vim.log.levels.ERROR, last.level)
+        assert.are.equal(1, #reread)
+    end)
+
+    it("falls back to the subject when the details can't be read", function()
+        local root = repo_with_history()
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.history({})
+        local h = History.current()
+        h:_move_cursor(h:_commit_line(1))
+        vim.api.nvim_set_current_win(h.winid)
+        local show = function(args)
+            return vim.tbl_contains(args, "show")
+        end
+        require("test.nvim.git.helpers").failing_git(show, "fatal: stub", function()
+            h:show_details()
+        end)
+        local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+        vim.api.nvim_win_close(0, true)
+        h:close()
+        assert.is_truthy(text:find("v3: bump to 3", 1, true))
     end)
 
     it("keeps ]c / [c within the commit (no crossing into the adjacent commit)", function()

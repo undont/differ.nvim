@@ -126,3 +126,44 @@ describe("git.log.parse_log", function()
         assert.are.equal("weird" .. US .. "subject", c[1].subject)
     end)
 end)
+
+describe("git.log.parse_details", function()
+    local function record(date, parents, message)
+        return table.concat({ "Ada", "ada@example.com", date, parents, message }, US)
+    end
+
+    it("reads every field, the date day first", function()
+        local out = record("Wed Dec 23 22:42:20 2026 +0000", "aaaa111", "subject\n\nbody\nmore\n\n")
+        assert.are.same({
+            author = "Ada",
+            email = "ada@example.com",
+            date = "Wed 23 Dec 2026 22:42:20 +0000",
+            parents = { "aaaa111" },
+            message = "subject\n\nbody\nmore",
+        }, log.parse_details(out))
+    end)
+
+    it("keeps a negative offset and a single-digit day", function()
+        local d = log.parse_details(record("Thu Dec 3 02:42:20 2026 -0330", "", "s\n"))
+        assert.are.equal("Thu 3 Dec 2026 02:42:20 -0330", d.date)
+    end)
+
+    it("lists a merge's parents in order, and none for a root commit", function()
+        local date = "Wed Dec 23 22:42:20 2026 +0000"
+        local merge = log.parse_details(record(date, "aaaa111 bbbb222", "m\n"))
+        assert.are.same({ "aaaa111", "bbbb222" }, merge.parents)
+        assert.are.same({}, log.parse_details(record(date, "", "root\n")).parents)
+    end)
+
+    it("keeps a field separator in the message, and an empty message", function()
+        local date = "Wed Dec 23 22:42:20 2026 +0000"
+        local odd = log.parse_details(record(date, "", "a" .. US .. "b\n"))
+        assert.are.equal("a" .. US .. "b", odd.message)
+        assert.are.equal("", log.parse_details(record(date, "", "\n")).message)
+    end)
+
+    it("returns nil for output short of its fields", function()
+        assert.is_nil(log.parse_details(""))
+        assert.is_nil(log.parse_details("Ada" .. US .. "ada@example.com"))
+    end)
+end)
