@@ -11,6 +11,7 @@ local no_columns = require("differ.util.win").no_columns
 local ensure_origin = require("differ.util.win").ensure_origin
 local date_util = require("differ.util.date")
 local bind = require("differ.util.keymap").bind
+local details = require("differ.history.details")
 
 local ns = vim.api.nvim_create_namespace("differ.history")
 local CTRL_D = vim.api.nvim_replace_termcodes("<C-d>", true, false, true)
@@ -18,17 +19,6 @@ local CTRL_U = vim.api.nvim_replace_termcodes("<C-u>", true, false, true)
 
 local HEADER_LINES = 2 -- path/range + the "Help: g?" hint, before the commit rows
 local AUTHOR_MAX = 18 -- cap the author column so a long name can't shove subjects off-screen
-
--- file-row status letter colours (mirrors the file panel's palette)
----@type table<string, string>
-local STATUS_HL = {
-    A = "differPanelAdd",
-    M = "differPanelModify",
-    D = "differPanelDelete",
-    R = "differPanelRename",
-    C = "differPanelRename",
-    T = "differPanelModify",
-}
 
 ---@type differ.History|nil -- the live history panel, for the runtime API
 local current = nil
@@ -278,7 +268,8 @@ local function build_file(entry)
         parts[#parts + 1] = text
         col = col + #text
     end
-    spans[#spans + 1] = { col, col + #entry.status, STATUS_HL[entry.status] or "differPanelModify" }
+    spans[#spans + 1] =
+        { col, col + #entry.status, details.STATUS_HL[entry.status] or "differPanelModify" }
     emit(entry.status)
     emit(" ")
     emit(entry.path)
@@ -711,28 +702,15 @@ function History:show_help()
     help.show(help.lines(rows), { title = " Differ: history " })
 end
 
--- K: float the full commit message (subject + body) plus author/date for the commit
--- under the cursor, so a subject the narrow list clipped is still fully readable.
--- dismissed with q / <Esc>
+-- K: float the full header, message and file stat of the commit under the cursor
 function History:show_details()
     local m = self:_cursor_meta()
     if not m then
         return
     end
-    local c = self.commits[m.ci]
-    local lines = {
-        (" %s  %s  %s"):format(c.short, c.author, date_util.format(c.epoch, { relative = false })),
-    }
-    if c.refs and c.refs ~= "" then
-        lines[#lines + 1] = " " .. c.refs
-    end
-    lines[#lines + 1] = ""
-    local details = self.commit_details and self.commit_details(c)
-    local msg = details and details.message or c.subject
-    for _, l in ipairs(vim.split(msg, "\n", { plain = true })) do
-        lines[#lines + 1] = " " .. l
-    end
-    require("differ.ui.help").show(lines, { title = " Differ: commit " })
+    local commit = self.commits[m.ci]
+    local read = self.commit_details and self.commit_details(commit)
+    details.open(commit, read, self:_files(m.ci))
 end
 
 -- window appearance + buffer-local keymaps

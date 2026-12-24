@@ -681,6 +681,203 @@ describe("history origin window", function()
     end)
 end)
 
+describe("history details float", function()
+    local columns, lines = vim.o.columns, vim.o.lines
+    after_each(function()
+        vim.o.columns, vim.o.lines = columns, lines
+    end)
+
+    -- the float over the newest commit of `root`
+    local function open_details(root)
+        vim.cmd.edit(root .. "/a.lua")
+        git_src.history({})
+        local h = History.current()
+        vim.api.nvim_set_current_win(h.winid)
+        h:_move_cursor(h:_commit_line(1))
+        h:show_details()
+        return vim.api.nvim_get_current_win(), h
+    end
+
+    local function commit_with(message)
+        local root = repo_with_history()
+        write(root .. "/a.lua", "local x = 4\nreturn x\n")
+        git(root, "commit", "-q", "-am", message)
+        return root
+    end
+
+    -- the float's border box lies inside the editor, above the cmdline
+    local function assert_on_screen(win)
+        local config = vim.api.nvim_win_get_config(win)
+        assert.is_true(config.row >= 0 and config.col >= 0)
+        assert.is_true(config.row + config.height + 2 <= vim.o.lines - vim.o.cmdheight)
+        assert.is_true(config.col + config.width + 2 <= vim.o.columns)
+    end
+
+    it("shows the header, message and stat, coloured, sized to its text", function()
+        local root = commit_with("subject\n\nbody")
+        local sha = vim.trim(git(root, "rev-parse", "HEAD"))
+        local win, h = open_details(root)
+        local buf = vim.api.nvim_win_get_buf(win)
+        local text = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+        local config = vim.api.nvim_win_get_config(win)
+        local marks = vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })
+        assert_on_screen(win)
+        h:close()
+        assert.are.equal(" commit " .. sha:sub(1, 7) .. " ", config.title[1][1])
+        assert.are.equal(" " .. sha, text[1])
+        assert.are.equal(" t <t@t>", text[3])
+        assert.are.same(
+            { " subject", "", " body", "", " M a.lua  +1 -1", " 1 file changed, +1 -1" },
+            vim.list_slice(text, 6)
+        )
+        assert.are.equal(#text, config.height)
+        assert.are.equal(#sha + 2, config.width)
+        assert.are.equal("differPanelDir", marks[1][4].hl_group)
+    end)
+
+    it("wraps a line longer than the editor and shows all of it", function()
+        vim.o.columns, vim.o.lines = 100, 40
+        local win, h = open_details(commit_with(("word "):rep(70) .. "last"))
+        assert_on_screen(win)
+        local count = vim.api.nvim_buf_line_count(0)
+        local height = vim.api.nvim_win_get_height(win)
+        local rows = vim.api.nvim_win_text_height(win, {}).all
+        h:close()
+        assert.is_true(height > count)
+        assert.are.equal(rows, height)
+    end)
+
+    it("sizes a multibyte message by display width", function()
+        vim.o.columns, vim.o.lines = 100, 40
+        local win, h = open_details(commit_with(("日本"):rep(15)))
+        local width, height = vim.api.nvim_win_get_width(win), vim.api.nvim_win_get_height(win)
+        local count = vim.api.nvim_buf_line_count(0)
+        h:close()
+        assert.are.equal(60 + 2, width)
+        assert.are.equal(count, height)
+    end)
+
+    it("caps a tall commit to the editor and scrolls to its end", function()
+        vim.o.columns, vim.o.lines = 80, 20
+        local win, h = open_details(commit_with("subject\n\n" .. ("line\n"):rep(60)))
+        assert_on_screen(win)
+        local height = vim.api.nvim_win_get_height(win)
+        vim.cmd("normal! G")
+        local bottom, count = vim.fn.line("w$"), vim.api.nvim_buf_line_count(0)
+        h:close()
+        assert.are.equal(20 - vim.o.cmdheight - 2, height)
+        assert.are.equal(count, bottom)
+    end)
+
+    -- the hint in the bottom border, or nil without one. WinScrolled only fires from the
+    -- main loop, so it is raised by hand
+    local function hint(win)
+        vim.api.nvim_exec_autocmds("WinScrolled", { pattern = tostring(win) })
+        local footer = vim.api.nvim_win_get_config(win).footer
+        return footer and footer[1] and vim.trim(footer[1][1]) or nil
+    end
+
+    it("counts the rows down to the last visible one, only when some are hidden", function()
+        vim.o.columns, vim.o.lines = 80, 20
+        local win, h = open_details(commit_with("subject\n\n" .. ("line\n"):rep(60)))
+        local rows, height = vim.api.nvim_buf_line_count(0), vim.api.nvim_win_get_height(win)
+        local config = vim.api.nvim_win_get_config(win)
+        local top = hint(win)
+        vim.cmd('execute "normal! 3\\<C-e>"')
+        local scrolled = hint(win)
+        vim.cmd("normal! G")
+        local bottom = hint(win)
+        vim.o.lines = rows + 10
+        vim.api.nvim_exec_autocmds("VimResized", {})
+        local roomy = hint(win)
+        assert_on_screen(win)
+        h:close()
+        assert.are.equal("right", config.footer_pos)
+        assert.are.equal(("%d/%d"):format(height, rows), top)
+        assert.are.equal(("%d/%d"):format(height + 3, rows), scrolled)
+        assert.are.equal(("%d/%d"):format(rows, rows), bottom)
+        assert.is_nil(roomy)
+    end)
+
+    it("counts wrapped rows, inside a line taller than the float too", function()
+        vim.o.columns, vim.o.lines = 40, 12
+        local win, h = open_details(commit_with(("word "):rep(200) .. "last"))
+        local rows = vim.api.nvim_win_text_height(win, {}).all
+        local height = vim.api.nvim_win_get_height(win)
+        local seen = { hint(win) }
+        for _ = 1, 12 do
+            vim.cmd('execute "normal! \\<C-e>"')
+            seen[#seen + 1] = hint(win)
+        end
+        vim.cmd("normal! G$")
+        local bottom = hint(win)
+        h:close()
+        for i, value in ipairs(seen) do
+            assert.are.equal(("%d/%d"):format(height + i - 1, rows), value)
+        end
+        assert.are.equal(("%d/%d"):format(rows, rows), bottom)
+    end)
+
+    it("leaves no autocmds behind, however it closes", function()
+        local routes = {
+            q = function()
+                vim.api.nvim_feedkeys("q", "x", false)
+            end,
+            quit = function()
+                vim.cmd("quit")
+            end,
+            tabclose = function()
+                vim.cmd("tabclose")
+            end,
+            edit = function()
+                vim.cmd.edit(vim.fn.tempname())
+            end,
+        }
+        for route, close in pairs(routes) do
+            local win, h = open_details(repo_with_history())
+            local group = "differ.history.details." .. win
+            assert.are.equal(3, #vim.api.nvim_get_autocmds({ group = group }))
+            close()
+            vim.wait(500, function()
+                return not vim.api.nvim_win_is_valid(win)
+            end)
+            assert.is_false(vim.api.nvim_win_is_valid(win), route)
+            assert.is_false(pcall(vim.api.nvim_get_autocmds, { group = group }), route)
+            if History.current() == h then
+                h:close()
+            end
+        end
+    end)
+
+    it("closes on q and <Esc>, back to the panel", function()
+        local win, h = open_details(repo_with_history())
+        for _, key in ipairs({ "q", "<Esc>" }) do
+            if not vim.api.nvim_win_is_valid(win) then
+                h:show_details()
+                win = vim.api.nvim_get_current_win()
+            end
+            vim.api.nvim_feedkeys(vim.keycode(key), "x", false)
+            assert.is_false(vim.api.nvim_win_is_valid(win))
+            assert.are.equal(h.winid, vim.api.nvim_get_current_win())
+        end
+        h:close()
+    end)
+
+    it("leaves the stat out when the files can't be listed", function()
+        local root = commit_with("subject")
+        local listing = function(args)
+            return vim.tbl_contains(args, "--name-status")
+        end
+        local h, text
+        require("test.nvim.git.helpers").failing_git(listing, "fatal: stub", function()
+            _, h = open_details(root)
+            text = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+        end)
+        h:close()
+        assert.are.equal(" subject", text[#text])
+    end)
+end)
+
 describe("history navigate-away", function()
     -- a picker / :edit swaps `elsewhere.lua` into `win_of(h)`: the session ends and the
     -- file lands in the launch tab

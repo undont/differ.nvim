@@ -193,7 +193,7 @@ require("differ").setup({
     open_all = "O",
     refresh = "R",               -- refreshes the panel (as a safety net, it shouldn't go stale)
     toggle_fold = "za",
-    details = "K",               -- in the log panel to see full commit messages
+    details = "K",               -- in the log panel to see a commit's full message and files
 
     -- mergetool
     next_conflict = "]x",        -- step between conflicts
