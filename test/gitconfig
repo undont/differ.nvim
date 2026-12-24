@@ -3,3 +3,5 @@
 	email = t@t
 [init]
 	defaultBranch = main
+[maintenance]
+	auto = false
