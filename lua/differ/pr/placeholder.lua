@@ -18,7 +18,7 @@ local M = {}
 ---@field buf integer
 ---@field opts differ.pr.ReopenOpts
 ---@field return_tab integer|nil
----@field state "waiting"|"fetching"|"failed"
+---@field waiting boolean  -- whether entering the tab fetches the PR
 
 -- one at a time, as with the live PR session
 ---@type differ.pr.Placeholder|nil
@@ -120,9 +120,7 @@ local function replace(held, win, detail)
     end
     local wins = release()
     vim.api.nvim_set_current_win(win)
-    if land == "files" then
-        set_text(held.buf, "")
-    end
+    set_text(held.buf, "")
     require("differ.pr").open_fetched(
         { owner = opts.owner, repo = opts.repo, number = opts.number },
         detail,
@@ -131,9 +129,6 @@ local function replace(held, win, detail)
             restore = {
                 select = opts.select,
                 return_tab = held.return_tab,
-                on_error = function(reason)
-                    show_failure(held, reason)
-                end,
             },
         },
         clone_root(opts)
@@ -144,10 +139,10 @@ end
 -- fetch the PR when its placeholder is in the current tab
 local function fetch_if_shown()
     local held = current
-    if not (held and held.state == "waiting" and window_here(held)) then
+    if not (held and held.waiting and window_here(held)) then
         return
     end
-    held.state = "fetching"
+    held.waiting = false
     client.get_pr(held.opts, function(err, detail)
         if current ~= held then
             return -- dropped while the fetch was in flight
@@ -159,12 +154,11 @@ local function fetch_if_shown()
             reason = "no changed files in this pull request"
         end
         if reason then
-            held.state = "failed"
             return show_failure(held, reason)
         end
         local win = window_here(held)
         if not win then
-            held.state = "waiting" -- the tab was left; entering it fetches again
+            held.waiting = true -- the tab was left; entering it fetches again
             return
         end
         replace(held, win, detail)
@@ -178,7 +172,7 @@ end
 ---@param return_tab integer|nil
 function M.start(buf, opts, return_tab)
     M.drop()
-    current = { buf = buf, opts = opts, return_tab = return_tab, state = "waiting" }
+    current = { buf = buf, opts = opts, return_tab = return_tab, waiting = true }
     set_text(buf, label(opts) .. " isn't loaded yet")
 end
 

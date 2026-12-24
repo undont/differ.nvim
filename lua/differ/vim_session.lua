@@ -3,7 +3,7 @@
 
 local M = {}
 
--- how to bring a tab back: an OPENERS key, or "pr", and the options it takes
+-- how to bring a tab back: a `differ.git` opener, or "pr", and the options it takes
 ---@class differ.vim_session.Reopen
 ---@field open string
 ---@field opts table
@@ -13,40 +13,12 @@ local M = {}
 ---@field return_tab integer|nil  -- the tab number the session returns to
 ---@field reopen differ.vim_session.Reopen|nil  -- nil for a tab that only closes
 
----@type table<string, fun(opts: table): differ.Panel|differ.History|nil>
-local OPENERS = {
-    panel = function(opts)
-        return require("differ.git").panel(opts)
-    end,
-    base_panel = function(opts)
-        return require("differ.git").base_panel(opts)
-    end,
-    history = function(opts)
-        return require("differ.git").history(opts)
-    end,
-    range_history = function(opts)
-        return require("differ.git").range_history(opts)
-    end,
-    base_history = function(opts)
-        return require("differ.git").base_history(opts)
-    end,
-}
-
 -- the session in `tab`, or the placeholder of a PR that isn't loaded
 ---@param tab integer
 ---@return differ.git.TabSession|nil
 local function session_in_tab(tab)
     return require("differ.pr.placeholder").session_in_tab(tab)
         or require("differ.git").session_in_tab(tab)
-end
-
----@param session differ.git.TabSession
----@return differ.vim_session.Reopen|nil
-local function reopen_of(session)
-    if not session.reopen then
-        return nil
-    end
-    return session.reopen()
 end
 
 -- the tabs hosting a differ session, as the session file will number them
@@ -57,17 +29,24 @@ local function describe_tabs()
         if not session then
             return {}
         end
-        return { { reopen = reopen_of(session) } }
+        return { { reopen = session.reopen and session.reopen() } }
     end
     local tabs = {}
     for number, tab in ipairs(vim.api.nvim_list_tabpages()) do
         local session = session_in_tab(tab)
         if session then
-            local entry = { tab = number, reopen = reopen_of(session) } ---@type differ.vim_session.Tab
+            local entry = { ---@type differ.vim_session.Tab
+                tab = number,
+                reopen = session.reopen and session.reopen(),
+            }
             if session.return_tab and vim.api.nvim_tabpage_is_valid(session.return_tab) then
                 entry.return_tab = vim.api.nvim_tabpage_get_number(session.return_tab)
             end
-            tabs[#tabs + 1] = entry
+            if entry.reopen and entry.reopen.open == "panel" then
+                tabs[#tabs + 1] = entry
+            else
+                table.insert(tabs, 1, entry) -- a history opener closes a live panel
+            end
         end
     end
     return tabs
@@ -174,19 +153,12 @@ local function open_beside(reopen, return_tab)
         vim.notify(("differ: %s is not a git repository"):format(root), vim.log.levels.WARN)
         return nil
     end
-    local owner = OPENERS[reopen.open](reopen.opts)
+    local owner = require("differ.git")[reopen.open](reopen.opts)
     if not (owner and vim.api.nvim_tabpage_is_valid(owner.session_tab)) then
         return nil
     end
     owner.return_tab = return_tab
     return owner.session_tab
-end
-
----@param entry differ.vim_session.Tab
----@return boolean
-local function is_panel(entry)
-    local reopen = entry.reopen
-    return reopen ~= nil and (reopen.open == "panel" or reopen.open == "base_panel")
 end
 
 -- put each described tab back in place of its placeholder. runs from the session file,
@@ -195,10 +167,6 @@ end
 function M.restore(tabs)
     local focus = vim.api.nvim_get_current_tabpage()
     local handles = vim.api.nvim_list_tabpages()
-    -- a history opener closes a live panel, so panels go last
-    table.sort(tabs, function(a, b)
-        return not is_panel(a) and is_panel(b)
-    end)
     for _, entry in ipairs(tabs) do
         local placeholder = focus
         if entry.tab then

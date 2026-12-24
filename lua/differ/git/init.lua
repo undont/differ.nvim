@@ -1448,10 +1448,9 @@ end
 
 -- repo root + resolved base for the `base` shortcut, notifying on failure. returns
 -- the base ref the caller suffixes (`...HEAD` for log, `...` for diff), or nil
----@param root? string  -- else the repo a command acts on
 ---@return string|nil
-function M.resolve_base(root)
-    root = root or M.target_root_or_warn()
+function M.resolve_base()
+    local root = M.target_root_or_warn()
     if not root then
         return nil
     end
@@ -1494,7 +1493,6 @@ end
 ---@field supersede? boolean  -- close a live session and reopen (`:Differ <rev>` idempotency)
 ---@field toggle? boolean  -- `:Differ panel`: hide/show the live sidebar in place
 ---@field root? string  -- the repo to open, else the current file's or cwd's
----@field base? boolean  -- `rev` was expanded from the base branch (M.base_panel)
 ---@field select? string  -- repo-relative file `open_first` opens when it's listed
 ---@param opts differ.git.PanelOpts
 ---@return differ.Panel|nil
@@ -2404,20 +2402,19 @@ function M.panel(opts)
     panel.session_tab = session_tab
     panel.root = root
     panel.reopen = function()
-        local reopen = {
-            root = root,
-            position = opts.position,
-            listing = opts.listing,
-            height = opts.height,
-            width = opts.width,
-            open_first = true,
-            select = panel.selected_key,
+        return {
+            open = "panel",
+            opts = {
+                root = root,
+                rev = args,
+                position = opts.position,
+                listing = opts.listing,
+                height = opts.height,
+                width = opts.width,
+                open_first = true,
+                select = panel.selected_key,
+            },
         }
-        if opts.base then
-            return { open = "base_panel", opts = reopen }
-        end
-        reopen.rev = args
-        return { open = "panel", opts = reopen }
     end
     if kept_empty then
         blank_window(panel.origin_win, commit_map(root, diff_keys.commit))
@@ -2457,17 +2454,6 @@ function M.panel(opts)
     end
     first_open_reads = nil
     return panel
-end
-
--- the panel over the whole branch vs its base, uncommitted changes included
----@param opts differ.git.PanelOpts
----@return differ.Panel|nil
-function M.base_panel(opts)
-    local base = M.resolve_base(opts.root)
-    if not base then
-        return nil
-    end
-    return M.panel(vim.tbl_extend("force", opts, { rev = base .. "...", base = true }))
 end
 
 -- close any live local session (panel or history) so a fresh history opener supersedes it
@@ -2634,7 +2620,6 @@ end
 ---@field range? string
 ---@field position? string
 ---@field root? string  -- the repo to open, else the one a command acts on
----@field base? boolean  -- `range` was expanded from the base branch (M.base_history)
 ---@field select? differ.history.Selection  -- opens here, else on the newest commit
 ---@param opts differ.git.RangeHistoryOpts
 ---@return differ.History|nil
@@ -2715,27 +2700,17 @@ function M.range_history(opts)
     history.session_tab = session_tab
     history.root = root
     history.reopen = function()
-        local reopen = { root = root, position = opts.position, select = history:selection() }
-        if opts.base then
-            return { open = "base_history", opts = reopen }
-        end
-        reopen.range = range
-        return { open = "range_history", opts = reopen }
+        return {
+            open = "range_history",
+            opts = {
+                root = root,
+                range = range,
+                position = opts.position,
+                select = history:selection(),
+            },
+        }
     end
     return history
-end
-
--- the range history of the branch's own commits, from its base to HEAD
----@param opts differ.git.RangeHistoryOpts
----@return differ.History|nil
-function M.base_history(opts)
-    local base = M.resolve_base(opts.root)
-    if not base then
-        return nil
-    end
-    return M.range_history(
-        vim.tbl_extend("force", opts, { range = base .. "...HEAD", base = true })
-    )
 end
 
 -- end the session when another buffer is swapped into `win` in place of `buf` (a picker,

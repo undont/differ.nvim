@@ -683,7 +683,6 @@ end
 ---@class differ.pr.Restore
 ---@field select string|nil  -- the file to land on when entering the files
 ---@field return_tab integer|nil
----@field on_error fun(reason: string)  -- takes an overview load failure in place of a notification
 
 -- open the session tab for a fetched PR. the overview is the PR home, a panel-less
 -- pre-review page; the file panel + diff (the review proper) build into the same
@@ -894,7 +893,7 @@ local function open_session(pr, detail, opts, root)
     -- the overview lands first (pre-review page); the files landings build the panel and
     -- open the first file's diff (DiffviewOpen-style)
     if (opts and opts.land) == "overview" then
-        return require("differ.pr.overview").open(session, restore and restore.on_error)
+        return require("differ.pr.overview").open(session)
     end
 
     session.build_panel()

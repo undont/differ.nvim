@@ -614,8 +614,7 @@ end
 -- page. guards the session is still live at every async hop (it can be torn down
 -- mid-fetch); threads and checks degrade rather than block the page
 ---@param session table|nil
----@param on_error? fun(reason: string)  -- takes a timeline failure, else it's notified
-function M.open(session, on_error)
+function M.open(session)
     if not session then
         return require("differ.pr").notify("open a PR first")
     end
@@ -630,9 +629,6 @@ function M.open(session, on_error)
     client.get_timeline(session.pr, function(err, tl)
         if not ours() then
             return -- session torn down, or it left the page, while the timeline was in flight
-        end
-        if err and on_error then
-            return on_error(require("differ.pr").error_text(err))
         end
         if err then
             return require("differ.pr").notify_err(err)
