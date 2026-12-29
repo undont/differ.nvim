@@ -62,14 +62,20 @@ function M.error_hint(err)
 end
 
 ---@param err table|nil
-local function notify_err(err)
+---@return string
+function M.error_text(err)
     local code = (err and err.code) or "internal"
     local msg = (err and err.message) or code
     local hint = M.error_hint(err)
     if hint and not msg:gsub("`", ""):find(hint, 1, true) then -- gh's own text may say it
         msg = msg .. " (" .. hint .. ")"
     end
-    notify(msg, vim.log.levels.ERROR)
+    return msg
+end
+
+---@param err table|nil
+local function notify_err(err)
+    notify(M.error_text(err), vim.log.levels.ERROR)
 end
 
 -- exposed for the review/comment modules, which share the same typed-error treatment
@@ -673,15 +679,22 @@ local function adopt_pending_review(pr)
     end)
 end
 
+-- how a restored vim session opens a PR; a live local panel is left open
+---@class differ.pr.Restore
+---@field select string|nil  -- the file to land on when entering the files
+---@field focus table|nil  -- a diff_anchor in that file
+---@field return_tab integer|nil
+
 -- open the session tab for a fetched PR. the overview is the PR home, a panel-less
 -- pre-review page; the file panel + diff (the review proper) build into the same
 -- tab only when the user enters the files. so the panel construction is deferred behind
 -- session.build_panel, called by the files landing and the overview's e/r
 ---@param pr { owner: string, repo: string, number: integer }
 ---@param detail table  -- get_pr result
----@param opts { after?: fun(), land?: string, review?: boolean }|nil
+---@param opts { after?: fun(), land?: string, review?: boolean, restore?: differ.pr.Restore }|nil
 ---@param root string|nil  -- local_root(pr)
 local function open_session(pr, detail, opts, root)
+    local restore = opts and opts.restore
     local entries = M.map_files(detail.files)
     if #entries == 0 then
         return notify("no changed files in this pull request")
@@ -692,16 +705,20 @@ local function open_session(pr, detail, opts, root)
     if session then
         M.end_session()
     end
+    require("differ.pr.placeholder").drop()
     local Panel = require("differ.panel")
     local existing = Panel.current()
-    if existing and existing:is_open() then
+    if existing and existing:is_open() and not restore then
         existing:close()
     end
 
     local cfg = require("differ").get_config()
     local panel_cfg = cfg.panel or {}
     local title = detail.title or ("#" .. pr.number)
-    local return_tab, session_tab = open_session_tab()
+    local return_tab, session_tab = open_session_tab() ---@type integer|nil, integer
+    if restore then
+        return_tab = restore.return_tab
+    end
 
     session = {
         coords = { owner = pr.owner, repo = pr.repo },
@@ -731,7 +748,7 @@ local function open_session(pr, detail, opts, root)
         thread_collapsed = {}, -- per thread_id collapse override (gc); nil = cursor-driven
         thread_active = nil, -- the anchor key (bufnr:row) the cursor expands (peek)
         review_id = nil, -- the active pending-review node id; nil = immediate mode
-        pending_focus = nil, -- one-shot { path, side, line } for resume position-restore
+        pending_focus = restore and restore.focus, -- one-shot { path, side, line } for resume position-restore
         overview_return = nil, -- one-shot diff anchor stashed by a back-to-overview hop
         overview_cursor = nil, -- one-shot page {row, col} stashed on entering the review
         return_tab = return_tab,
@@ -742,6 +759,23 @@ local function open_session(pr, detail, opts, root)
         ---@type differ.Panel|nil
         panel = nil, -- nil until the user enters the files (build_panel below)
     }
+
+    session.reopen = function()
+        local panel, view = session.panel, session.view
+        local in_files = panel and (panel:is_open() or (view and view:is_open()))
+        return {
+            open = "pr",
+            opts = {
+                owner = pr.owner,
+                repo = pr.repo,
+                number = pr.number,
+                root = root,
+                land = in_files and "files" or "overview",
+                select = panel and panel.selected_key or (restore and restore.select),
+                focus = diff_anchor(session) or session.overview_return or session.pending_focus,
+            },
+        }
+    end
 
     -- the pr-only viewed actions, bound on the pr surfaces only: toggle
     -- on the panel, unviewed nav on both. the generic panel/diff don't own them, so
@@ -853,6 +887,9 @@ local function open_session(pr, detail, opts, root)
         }):open()
         panel.return_tab = return_tab
         session.panel = panel
+        if restore and restore.select then
+            panel:focus_file(restore.select)
+        end
     end
 
     -- the overview lands first (pre-review page); the files landings build the panel and
@@ -874,6 +911,8 @@ local function open_session(pr, detail, opts, root)
         adopt_pending_review(pr)
     end
 end
+
+M.open_fetched = open_session
 
 -- enter the review proper (panel + diff) for the live session, building the panel on
 -- first entry or revealing it after a back-to-overview hop, then landing on `focus`'s

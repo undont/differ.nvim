@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Restoring a vim session (`:mksession`, `nvim -S`, or a session plugin) left an empty tab where each differ tab was; local diffs, history and pull requests now reopen there, on the file and line you were on or the nearest change
+- Loading a vim session while differ was open could close one of the loaded tabs; they now all stay
+
 ## [0.2.56] — 2026-12-24
 
 ### Changed

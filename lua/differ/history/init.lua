@@ -30,6 +30,10 @@ local current = nil
 ---@field fi integer|nil        -- file index within the commit (file rows)
 ---@field entry differ.FileEntry|nil
 
+---@class differ.history.Selection
+---@field sha string
+---@field path string|nil -- the file within the commit (range mode)
+
 ---@class differ.History
 ---@field bufnr integer
 ---@field winid integer|nil
@@ -37,6 +41,8 @@ local current = nil
 ---@field origin_win integer|nil
 ---@field return_tab integer|nil
 ---@field session_tab integer|nil
+---@field reopen (fun(): differ.vim_session.Reopen)|nil
+---@field start differ.history.Selection|nil -- what :open shows first
 ---@field root string|nil -- the repo's absolute path
 ---@field commits differ.git.Commit[]
 ---@field mode "file"|"range"
@@ -74,6 +80,7 @@ History.__index = History
 ---@field position? "bottom"|"top"|"left"|"right"
 ---@field height? integer
 ---@field width? integer
+---@field select? differ.history.Selection -- opened first, else the newest commit
 
 -- build a history panel (buffer only; the window is created on :open, so it's
 -- headless-constructible for tests)
@@ -102,6 +109,7 @@ function History.new(opts)
         on_file = opts.on_file,
         commit_details = opts.commit_details,
         on_close = opts.on_close,
+        start = opts.select,
         path = opts.path,
         keymaps = vim.tbl_extend(
             "force",
@@ -817,8 +825,39 @@ function History:_open_window()
     self:_setup_window()
 end
 
--- open the panel, render, select the newest commit (range: expand it + open its
--- first file), and by default land the cursor in the diff. returns self
+-- the commit and file on screen
+---@return differ.history.Selection
+function History:selection()
+    local commit = self.commits[self.index]
+    local file = self.file_index and self:_files(self.index)[self.file_index]
+    return { sha = commit.sha, path = file and file.path or nil }
+end
+
+-- the commit :open starts on, the newest when `start` isn't listed
+---@return integer
+function History:_start_commit()
+    for ci, commit in ipairs(self.commits) do
+        if self.start and commit.sha == self.start.sha then
+            return ci
+        end
+    end
+    return 1
+end
+
+-- which of the starting commit's `files` :open shows, the first when `start` isn't there
+---@param files differ.FileEntry[]
+---@return integer
+function History:_start_file(files)
+    for fi, file in ipairs(files) do
+        if self.start and file.path == self.start.path then
+            return fi
+        end
+    end
+    return 1
+end
+
+-- open the panel, render, select the starting commit (range: expand it + open its
+-- file), and by default land the cursor in the diff. returns self
 ---@param keep_focus boolean|nil  -- leave focus in the diff window (default true)
 ---@return differ.History
 function History:open(keep_focus)
@@ -826,16 +865,18 @@ function History:open(keep_focus)
     self.origin_win = vim.api.nvim_get_current_win()
     self:_open_window()
     current = self
+    local ci = self:_start_commit()
     if self.mode == "range" then
-        self:_set_expanded(1, true)
+        self:_set_expanded(ci, true)
         self:render()
-        if self.files[self.commits[1].sha] then
-            self:_open_file(1, 1, keep_focus ~= false)
+        local files = self.files[self.commits[ci].sha]
+        if files then
+            self:_open_file(ci, self:_start_file(files), keep_focus ~= false)
         end
     else
         self:render()
-        self:_move_cursor(self:_commit_line(1))
-        self:_open(1, keep_focus ~= false)
+        self:_move_cursor(self:_commit_line(ci))
+        self:_open(ci, keep_focus ~= false)
     end
     return self
 end
