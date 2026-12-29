@@ -123,6 +123,18 @@ describe("config.resolve context", function()
     end)
 end)
 
+describe("config.resolve wrap", function()
+    it("is unset by default and keeps true or false", function()
+        assert.is_nil(config.resolve(nil).wrap)
+        assert.is_true(config.resolve({ wrap = true }).wrap)
+        assert.is_false(config.resolve({ wrap = false }).wrap)
+    end)
+
+    it("drops a value that isn't a boolean", function()
+        assert.is_nil(config.resolve({ wrap = "no" }).wrap)
+    end)
+end)
+
 describe("context reaching the view", function()
     after_each(function()
         require("differ").setup({})

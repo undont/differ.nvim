@@ -612,6 +612,24 @@ describe("pr overview cursor + window-close guard", function()
         restore()
     end)
 
+    it("the diff taking over the page window gets the user's wrap options back", function()
+        vim.cmd("set nowrap nolinebreak nobreakindent")
+        local restore = open_overview(default_responses())
+        local page_win = pr.current_session().overview_win
+        assert.is_true(vim.wo[page_win].wrap)
+
+        local s = enter_review()
+        s.view:set_layout("split")
+        assert.are.equal(page_win, s.view.columns[1].winid)
+        for _, col in ipairs(s.view.columns) do
+            assert.is_false(vim.wo[col.winid].wrap)
+            assert.is_false(vim.wo[col.winid].linebreak)
+            assert.is_false(vim.wo[col.winid].breakindent)
+        end
+        vim.cmd("set wrap& linebreak& breakindent&")
+        restore()
+    end)
+
     it("closing the page window with a live review also ends the session", function()
         local restore = open_overview(default_responses())
         local s = enter_review()

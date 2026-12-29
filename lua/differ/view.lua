@@ -145,7 +145,7 @@ local armed_view = nil
 ---@field model differ.DiffModel
 ---@field layout differ.Layout
 ---@field context number
----@field wrap boolean  -- soft-wrap long lines in the diff windows
+---@field wrap boolean|nil  -- soft-wrap long lines in the diff windows; nil keeps the user's 'wrap'
 ---@field counter boolean  -- hunk-counter winbar on the diff windows
 ---@field cursorline_tint boolean  -- tint the cursor line by add/delete kind
 ---@field deep_diff table
@@ -206,7 +206,7 @@ function View.new(model, opts)
         model = model,
         layout = opts.layout,
         context = opts.context,
-        wrap = opts.wrap ~= false, -- default on; only an explicit false disables it
+        wrap = opts.wrap,
         counter = opts.counter ~= false, -- default on; only an explicit false disables it
         cursorline_tint = opts.cursorline_tint ~= false, -- default on; explicit false disables
         deep_diff = opts.deep_diff,
@@ -927,7 +927,9 @@ function View:_setup_window(winid, bufnr)
     set_wo(winid, "signcolumn", "no")
     set_wo(winid, "foldcolumn", "0")
     set_wo(winid, "list", false) -- no listchars markers; we own rendering
-    set_wo(winid, "wrap", self.wrap)
+    if self.wrap ~= nil then
+        set_wo(winid, "wrap", self.wrap)
+    end
     set_wo(winid, "spell", false) -- syntax is OFF here, so spell would check every word, not just comments
     if self.counter then
         -- a `%!` expression so the hunk count tracks the cursor on every redraw
@@ -2630,6 +2632,11 @@ function View:_relayout(opened)
             col.winid = vim.api.nvim_get_current_win()
         end
         self:_setup_window(col.winid, col.bufnr)
+        -- a :setlocal in the first column doesn't reach a new buffer, and rows only line
+        -- up when both columns wrap alike
+        for _, opt in ipairs({ "wrap", "linebreak", "breakindent" }) do
+            set_wo(col.winid, opt, vim.wo[anchor][opt])
+        end
     end
 
     if #self.columns > 1 then

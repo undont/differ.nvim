@@ -97,6 +97,15 @@ describe("config.validate", function()
         )
     end)
 
+    it("accepts true or false for wrap, and flags anything else", function()
+        assert.are.same({}, config.validate({ wrap = true }))
+        assert.are.same({}, config.validate({ wrap = false }))
+        assert.are.same(
+            { 'wrap must be true or false (got "no")' },
+            config.validate({ wrap = "no" })
+        )
+    end)
+
     it("flags an unknown top-level key", function()
         assert.are.same({ 'unknown option "pannel"' }, config.validate({ pannel = {} }))
     end)

@@ -59,24 +59,11 @@ describe("view stacked", function()
 
         local win = v.columns[1].winid
         assert.is_false(vim.wo[win].number)
-        assert.is_true(vim.wo[win].wrap) -- wrap defaults on
 
         local line_hl = extmarks(buf)
         assert.are.equal("differLineDelete", line_hl[1]) -- "b" (old)
         assert.are.equal("differLineAdd", line_hl[2]) -- "B" (new)
         assert.is_nil(line_hl[0]) -- "a" (context) unhighlighted
-        v:close()
-    end)
-
-    it("honours wrap = false, disabling soft-wrap in the diff window", function()
-        local v = View.new(model("a\nb\n", "a\nB\n"), {
-            layout = "stacked",
-            context = math.huge,
-            wrap = false,
-            deep_diff = { enabled = true },
-        })
-        v:open()
-        assert.is_false(vim.wo[v.columns[1].winid].wrap)
         v:close()
     end)
 
@@ -119,6 +106,94 @@ describe("view window options", function()
         assert.are.equal(g_number, vim.go.number)
         assert.are.equal(g_wrap, vim.go.wrap)
         v:close()
+    end)
+end)
+
+describe("view wrap", function()
+    before_each(function()
+        vim.cmd("silent! only")
+    end)
+
+    after_each(function()
+        vim.cmd("silent! only")
+        vim.cmd("set wrap& linebreak& breakindent&")
+    end)
+
+    -- each column's 'wrap' for a view opened with `wrap`
+    local function column_wraps(layout, wrap)
+        local v = View.new(model("a\nb\n", "a\nB\n"), {
+            layout = layout,
+            context = math.huge,
+            wrap = wrap,
+            deep_diff = { enabled = true },
+        })
+        v:open()
+        local out = {}
+        for _, col in ipairs(v.columns) do
+            out[#out + 1] = vim.wo[col.winid].wrap
+        end
+        v:close()
+        return out
+    end
+
+    for layout, columns in pairs({ stacked = 1, split = 2 }) do
+        local function all(value)
+            local out = {}
+            for i = 1, columns do
+                out[i] = value
+            end
+            return out
+        end
+
+        it("keeps the user's wrap when unset, " .. layout, function()
+            vim.cmd("set nowrap")
+            assert.are.same(all(false), column_wraps(layout, nil))
+            vim.cmd("set wrap")
+            assert.are.same(all(true), column_wraps(layout, nil))
+        end)
+
+        it("overrides the user's wrap when set, " .. layout, function()
+            vim.cmd("set nowrap")
+            assert.are.same(all(true), column_wraps(layout, true))
+            vim.cmd("set wrap")
+            assert.are.same(all(false), column_wraps(layout, false))
+        end)
+    end
+
+    -- a stacked view given `setlocal`, then toggled to split
+    local function toggled(wrap, setlocal)
+        local v = View.new(model("a\nb\n", "a\nB\n"), {
+            layout = "stacked",
+            context = math.huge,
+            wrap = wrap,
+            deep_diff = { enabled = true },
+        })
+        v:open()
+        vim.cmd("setlocal " .. setlocal)
+        v:toggle_layout()
+        assert.are.equal(2, #v.columns)
+        return v
+    end
+
+    it("gives both split columns what was set locally in stacked", function()
+        vim.cmd("set wrap nolinebreak nobreakindent")
+        local v = toggled(nil, "nowrap linebreak breakindent")
+        for _, col in ipairs(v.columns) do
+            assert.is_false(vim.wo[col.winid].wrap)
+            assert.is_true(vim.wo[col.winid].linebreak)
+            assert.is_true(vim.wo[col.winid].breakindent)
+        end
+        v:close()
+    end)
+
+    it("puts an explicit wrap back on both columns at the toggle", function()
+        for _, wrap in ipairs({ true, false }) do
+            local v = toggled(wrap, wrap and "nowrap" or "wrap")
+            for _, col in ipairs(v.columns) do
+                assert.are.equal(wrap, vim.wo[col.winid].wrap)
+            end
+            v:close()
+        end
     end)
 end)
 

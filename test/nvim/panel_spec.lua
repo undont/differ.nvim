@@ -771,6 +771,27 @@ describe("panel origin window", function()
         p:close()
     end)
 
+    it("opens the diff with the user's wrap in a split carved off the panel", function()
+        vim.cmd("set wrap")
+        for _, layout in ipairs({ "stacked", "split" }) do
+            local p = lone_panel()
+            assert.is_false(vim.wo[p.winid].wrap)
+            vim.api.nvim_set_current_win(p:content_win())
+            local v = require("differ").diff({
+                path = "x",
+                old_text = "a\n",
+                new_text = "b\n",
+                layout = layout,
+            })
+            for _, col in ipairs(v.columns) do
+                assert.is_true(vim.wo[col.winid].wrap)
+            end
+            v:close()
+            p:close()
+            vim.cmd("silent! only")
+        end
+    end)
+
     it("doesn't adopt a float", function()
         local p = lone_panel()
         local float =
