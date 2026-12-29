@@ -119,12 +119,10 @@ describe("view wrap", function()
         vim.cmd("set wrap& linebreak& breakindent&")
     end)
 
-    -- each column's 'wrap' for a view opened with `wrap`
-    local function column_wraps(layout, wrap)
+    local function column_wraps(layout)
         local v = View.new(model("a\nb\n", "a\nB\n"), {
             layout = layout,
             context = math.huge,
-            wrap = wrap,
             deep_diff = { enabled = true },
         })
         v:open()
@@ -145,55 +143,31 @@ describe("view wrap", function()
             return out
         end
 
-        it("keeps the user's wrap when unset, " .. layout, function()
+        it("uses the user's wrap, " .. layout, function()
             vim.cmd("set nowrap")
-            assert.are.same(all(false), column_wraps(layout, nil))
+            assert.are.same(all(false), column_wraps(layout))
             vim.cmd("set wrap")
-            assert.are.same(all(true), column_wraps(layout, nil))
+            assert.are.same(all(true), column_wraps(layout))
         end)
-
-        it("overrides the user's wrap when set, " .. layout, function()
-            vim.cmd("set nowrap")
-            assert.are.same(all(true), column_wraps(layout, true))
-            vim.cmd("set wrap")
-            assert.are.same(all(false), column_wraps(layout, false))
-        end)
-    end
-
-    -- a stacked view given `setlocal`, then toggled to split
-    local function toggled(wrap, setlocal)
-        local v = View.new(model("a\nb\n", "a\nB\n"), {
-            layout = "stacked",
-            context = math.huge,
-            wrap = wrap,
-            deep_diff = { enabled = true },
-        })
-        v:open()
-        vim.cmd("setlocal " .. setlocal)
-        v:toggle_layout()
-        assert.are.equal(2, #v.columns)
-        return v
     end
 
     it("gives both split columns what was set locally in stacked", function()
         vim.cmd("set wrap nolinebreak nobreakindent")
-        local v = toggled(nil, "nowrap linebreak breakindent")
+        local v = View.new(model("a\nb\n", "a\nB\n"), {
+            layout = "stacked",
+            context = math.huge,
+            deep_diff = { enabled = true },
+        })
+        v:open()
+        vim.cmd("setlocal nowrap linebreak breakindent")
+        v:toggle_layout()
+        assert.are.equal(2, #v.columns)
         for _, col in ipairs(v.columns) do
             assert.is_false(vim.wo[col.winid].wrap)
             assert.is_true(vim.wo[col.winid].linebreak)
             assert.is_true(vim.wo[col.winid].breakindent)
         end
         v:close()
-    end)
-
-    it("puts an explicit wrap back on both columns at the toggle", function()
-        for _, wrap in ipairs({ true, false }) do
-            local v = toggled(wrap, wrap and "nowrap" or "wrap")
-            for _, col in ipairs(v.columns) do
-                assert.are.equal(wrap, vim.wo[col.winid].wrap)
-            end
-            v:close()
-        end
     end)
 end)
 
@@ -277,7 +251,6 @@ describe("view split", function()
                     layout = "split",
                     context = opts.context or 2,
                     deep_diff = { enabled = true },
-                    wrap = opts.wrap,
                 })
             v:open()
             return v, v.columns[1].winid, v.columns[2].winid
@@ -344,12 +317,13 @@ describe("view split", function()
         end)
 
         it("follows a sideways scroll without wrap", function()
-            vim.cmd("silent! only")
-            local v, left, right = long_view({ context = math.huge, wide = true, wrap = false })
+            vim.cmd("silent! only | set nowrap")
+            local v, left, right = long_view({ context = math.huge, wide = true })
             type_in(right, "3G30|") -- a cursor column both sideways scrolls show
             scroll(right, 1, 10)
             assert.are.equal(10, view_of(left).leftcol)
             v:close()
+            vim.cmd("set wrap&")
         end)
 
         it("leaves a column short when its wrapped rows can't keep its cursor on screen", function()

@@ -23,7 +23,6 @@
 ---@class differ.Config
 ---@field layout differ.Layout
 ---@field context number|"full"  -- "full" or math.huge = whole file, no folds
----@field wrap boolean|nil
 ---@field diff_counter boolean
 ---@field cursorline_tint boolean
 ---@field deep_diff { enabled: boolean, granularity: "word"|"char", similarity_threshold: number }
@@ -62,7 +61,6 @@ local COMMENTS = { "expanded", "peek", "markers" }
 M.defaults = {
     layout = "stacked",
     context = "full", -- whole file, no folds
-    wrap = nil, -- soft-wrap long lines in the diff view; nil keeps the user's 'wrap'
     diff_counter = true, -- "hunk K/N" counter in the diff window's winbar
 
     -- tint the diff cursor line by the line's change kind (a stronger add/delete
@@ -230,7 +228,7 @@ M.closed = {
 -- options that default to nil, so the defaults table carries no key for them and
 -- the unknown-key walk can't see them. keep in step with the nil entries above
 ---@type table<string, true>
-M.nilable = { wrap = true, base = true, sidecar_bin = true, command_alias = true }
+M.nilable = { base = true, sidecar_bin = true, command_alias = true }
 
 local function show(value)
     if type(value) == "string" then
@@ -272,12 +270,6 @@ local function check_context(value, diags)
         diags[#diags + 1] = ('context must be a non-negative integer or "full" (got %s)'):format(
             show(value)
         )
-    end
-end
-
-local function check_wrap(value, diags)
-    if type(value) ~= "boolean" then
-        diags[#diags + 1] = ("wrap must be true or false (got %s)"):format(show(value))
     end
 end
 
@@ -358,8 +350,6 @@ function M.validate(user)
             check_keymaps(value, diags)
         elseif key == "context" then
             check_context(value, diags)
-        elseif key == "wrap" then
-            check_wrap(value, diags)
         elseif M.defaults[key] == nil and not M.nilable[key] then
             diags[#diags + 1] = ('unknown option "%s"'):format(key)
         else
@@ -460,9 +450,6 @@ function M.resolve(user)
     clamp_closed(cfg)
     if not valid_context(cfg.context) then
         cfg.context = M.defaults.context
-    end
-    if type(cfg.wrap) ~= "boolean" then
-        cfg.wrap = M.defaults.wrap
     end
     return cfg
 end

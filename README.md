@@ -126,7 +126,6 @@ require("differ").setup({
 
   layout = "stacked",            -- "stacked" | "split" (can be toggled with :Differ layout in-session)
   context = "full",              -- "full" = whole file, no folds | integer = lines of context, folds start closed
-  wrap = nil,                    -- true/false forces soft-wrap on or off in the diff view; nil uses your 'wrap'
   diff_counter = true,           -- hunk counter in the diff window's winbar
   cursorline_tint = true,        -- add/delete tint on the cursor line; only drawn when 'cursorline' is on
 

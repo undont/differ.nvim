@@ -145,7 +145,6 @@ local armed_view = nil
 ---@field model differ.DiffModel
 ---@field layout differ.Layout
 ---@field context number
----@field wrap boolean|nil  -- soft-wrap long lines in the diff windows; nil keeps the user's 'wrap'
 ---@field counter boolean  -- hunk-counter winbar on the diff windows
 ---@field cursorline_tint boolean  -- tint the cursor line by add/delete kind
 ---@field deep_diff table
@@ -182,7 +181,6 @@ View.__index = View
 ---@class differ.view.Opts
 ---@field layout differ.Layout
 ---@field context number
----@field wrap? boolean
 ---@field counter? boolean
 ---@field cursorline_tint? boolean
 ---@field deep_diff table
@@ -206,7 +204,6 @@ function View.new(model, opts)
         model = model,
         layout = opts.layout,
         context = opts.context,
-        wrap = opts.wrap,
         counter = opts.counter ~= false, -- default on; only an explicit false disables it
         cursorline_tint = opts.cursorline_tint ~= false, -- default on; explicit false disables
         deep_diff = opts.deep_diff,
@@ -927,9 +924,6 @@ function View:_setup_window(winid, bufnr)
     set_wo(winid, "signcolumn", "no")
     set_wo(winid, "foldcolumn", "0")
     set_wo(winid, "list", false) -- no listchars markers; we own rendering
-    if self.wrap ~= nil then
-        set_wo(winid, "wrap", self.wrap)
-    end
     set_wo(winid, "spell", false) -- syntax is OFF here, so spell would check every word, not just comments
     if self.counter then
         -- a `%!` expression so the hunk count tracks the cursor on every redraw
