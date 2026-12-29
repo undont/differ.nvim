@@ -1096,15 +1096,14 @@ function M.winbar()
     return side and (session.labels[side] or side:upper()) or ""
 end
 
--- common window dressing: real line numbers, no wrap chrome, cursorline, folds enabled but
--- left open (latent, like every other view); a `%!` winbar labels the pane. scroll-bound so
--- manual scrolling tracks loosely across columns (the files diverge, the result is the
--- spine); programmatic centring lifts the bind first (see without_scrollbind)
+-- common window dressing: real line numbers, cursorline, folds enabled but left open
+-- (latent, like every other view); a `%!` winbar labels the pane. scroll-bound so manual
+-- scrolling tracks loosely across columns (the files diverge, the result is the spine);
+-- programmatic centring lifts the bind first (see without_scrollbind)
 ---@param win integer
 local function dress(win)
     set_local(win, "number", true)
     set_local(win, "relativenumber", false)
-    set_local(win, "wrap", false)
     set_local(win, "foldcolumn", "0")
     set_local(win, "foldenable", true)
     set_local(win, "signcolumn", "no")
@@ -1158,7 +1157,7 @@ local function undress(win)
     vim.api.nvim_win_call(win, function()
         vim.cmd("silent! normal! zE")
         vim.cmd(
-            "setlocal number< relativenumber< wrap< foldcolumn< foldenable< foldmethod<"
+            "setlocal number< relativenumber< foldcolumn< foldenable< foldmethod<"
                 .. " foldtext< signcolumn< cursorline< scrollbind< winbar<"
         )
     end)

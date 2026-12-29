@@ -1615,6 +1615,28 @@ describe("pr diff gc override lifetime under a forced marker layout", function()
         cfg.comments.display = had
         restore()
     end)
+
+    it("never wraps the peek float, whatever the user's wrap", function()
+        vim.cmd("set wrap")
+        local restore = open_overview(default_responses())
+        local s = enter_review()
+        assert.is_true(vim.wait(1000, function()
+            return (pr.current_session().thread_anchors or {})[1] ~= nil
+        end))
+        s.view.layout = "split"
+        focus_thread_anchor(s)
+        assert.is_true(vim.wo.wrap)
+        threads.on_cursor(s)
+
+        local floats = vim.tbl_filter(function(w)
+            return vim.api.nvim_win_get_config(w).relative == "win"
+        end, vim.api.nvim_tabpage_list_wins(0))
+        assert.are.equal(1, #floats)
+        assert.is_false(vim.wo[floats[1]].wrap)
+        assert.is_truthy(vim.wo[floats[1]].winhl:find("differThreadBody", 1, true))
+        vim.cmd("set wrap&")
+        restore()
+    end)
 end)
 
 describe("pr session tab splits", function()

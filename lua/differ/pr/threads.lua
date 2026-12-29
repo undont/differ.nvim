@@ -8,6 +8,7 @@
 
 local client = require("differ.pr.client")
 local thread_ui = require("differ.ui.thread")
+local set_local = require("differ.util.win").set_local
 
 local M = {}
 
@@ -687,8 +688,8 @@ local function peek_open(session, group)
         vim.api.nvim_win_set_config(peek.win, cfg)
     else
         peek.win = vim.api.nvim_open_win(peek.buf, false, cfg)
-        vim.wo[peek.win].winhl = "Normal:differThreadBody,FloatBorder:differThread"
-        vim.wo[peek.win].wrap = false
+        set_local(peek.win, "winhl", "Normal:differThreadBody,FloatBorder:differThread")
+        set_local(peek.win, "wrap", false)
     end
     peek.key = group.key
     arm_peek_guard(session) -- close the float if focus leaves the diff columns
