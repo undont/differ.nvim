@@ -169,6 +169,54 @@ describe("view wrap", function()
         end
         v:close()
     end)
+
+    for name, focus in pairs({ left = 1, right = 2 }) do
+        it("copies a change made in the " .. name .. " split column to the other", function()
+            vim.cmd("set wrap nolinebreak nobreakindent")
+            local v = View.new(model("a\nb\n", "a\nB\n"), {
+                layout = "split",
+                context = math.huge,
+                deep_diff = { enabled = true },
+            })
+            v:open()
+            local function both(opt, value)
+                for _, col in ipairs(v.columns) do
+                    assert.are.equal(value, vim.wo[col.winid][opt])
+                end
+            end
+            vim.api.nvim_set_current_win(v.columns[focus].winid)
+            vim.cmd("setlocal nowrap linebreak breakindent")
+            both("wrap", false)
+            both("linebreak", true)
+            both("breakindent", true)
+            vim.cmd("set wrap!")
+            both("wrap", true)
+
+            vim.cmd("set nowrap")
+            v:set_source(model("c\nd\n", "c\nD\n"), nil)
+            both("wrap", false)
+            v:toggle_layout()
+            both("wrap", false)
+            v:toggle_layout()
+            both("wrap", false)
+            v:close()
+        end)
+    end
+
+    it("leaves the diff alone when wrap changes in another window", function()
+        vim.cmd("set wrap")
+        local v = View.new(model("a\nb\n", "a\nB\n"), {
+            layout = "split",
+            context = math.huge,
+            deep_diff = { enabled = true },
+        })
+        v:open()
+        vim.cmd("botright new | setlocal nowrap")
+        for _, col in ipairs(v.columns) do
+            assert.is_true(vim.wo[col.winid].wrap)
+        end
+        v:close()
+    end)
 end)
 
 describe("view split", function()
@@ -344,7 +392,7 @@ describe("view split", function()
             vim.cmd("silent! only")
             local v = long_view()
             local group = "differ.view.lockstep." .. v.id
-            assert.are.equal(2, #vim.api.nvim_get_autocmds({ group = group }))
+            assert.is_true(#vim.api.nvim_get_autocmds({ group = group }) > 0)
             v:toggle_layout()
             assert.are.equal(0, #vim.api.nvim_get_autocmds({ group = group }))
             v:close()

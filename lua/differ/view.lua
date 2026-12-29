@@ -20,6 +20,10 @@ local cursor_ns = vim.api.nvim_create_namespace("differ.cursorline")
 -- dimmed deep-diff groups for staged hunks, keyed by rail kind (mirrors ui.paint)
 local STAGED_LINE_HL = { old = "differStagedLineDelete", new = "differStagedLineAdd" }
 local STAGED_WORD_HL = { old = "differStagedWordDelete", new = "differStagedWordAdd" }
+-- options that decide how many screen rows a line takes; split rows only line up when
+-- both columns share them
+local WRAP_OPTIONS = { "wrap", "linebreak", "breakindent" }
+
 local STATUSCOLUMN_EXPR = '%!v:lua.require("differ.ui.statuscolumn").render()'
 local FOLDTEXT_EXPR = 'v:lua.require("differ.ui.foldtext").render()'
 local CTRL_D = vim.api.nvim_replace_termcodes("<C-d>", true, false, true)
@@ -655,6 +659,27 @@ function View:_mirror_folds()
     end
 end
 
+-- copy an option just set in one split column onto the others
+---@param opt string
+function View:_mirror_option(opt)
+    local current = vim.api.nvim_get_current_win()
+    local source
+    for _, col in ipairs(self.columns) do
+        if col.winid == current then
+            source = col
+        end
+    end
+    if not source then
+        return
+    end
+    for _, col in ipairs(self.columns) do
+        if col ~= source and col.winid and vim.api.nvim_win_is_valid(col.winid) then
+            set_wo(col.winid, opt, vim.wo[current][opt])
+        end
+    end
+    self:_sync_scroll(source)
+end
+
 ---@class differ.view.Scroll
 ---@field topline integer
 ---@field leftcol integer
@@ -714,10 +739,10 @@ function View:_scroll_source()
     return source
 end
 
--- keep the split columns in lockstep beyond cursorbind: the same folds and the same
--- scroll. fold commands and `foldopen` act on the current window only and fire neither
+-- keep the split columns in lockstep beyond cursorbind: the same folds, scroll and
+-- wrapping. fold commands and `foldopen` act on the current window only and fire neither
 -- CursorMoved nor WinScrolled, so the fold mirror runs on SafeState, after every command.
--- scroll is copied as an absolute top line on WinScrolled. stacked clears both
+-- scroll is copied as an absolute top line on WinScrolled. stacked clears them all
 function View:_arm_lockstep()
     self._lockstep_group =
         vim.api.nvim_create_augroup("differ.view.lockstep." .. self.id, { clear = true })
@@ -737,6 +762,13 @@ function View:_arm_lockstep()
             if source then
                 self:_sync_scroll(source)
             end
+        end,
+    })
+    vim.api.nvim_create_autocmd("OptionSet", {
+        group = self._lockstep_group,
+        pattern = WRAP_OPTIONS,
+        callback = function(args)
+            self:_mirror_option(args.match)
         end,
     })
     self:_sync_scroll(self.columns[1])
@@ -2626,9 +2658,8 @@ function View:_relayout(opened)
             col.winid = vim.api.nvim_get_current_win()
         end
         self:_setup_window(col.winid, col.bufnr)
-        -- a :setlocal in the first column doesn't reach a new buffer, and rows only line
-        -- up when both columns wrap alike
-        for _, opt in ipairs({ "wrap", "linebreak", "breakindent" }) do
+        -- a :setlocal in the first column doesn't reach a new buffer
+        for _, opt in ipairs(WRAP_OPTIONS) do
             set_wo(col.winid, opt, vim.wo[anchor][opt])
         end
     end

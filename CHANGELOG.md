@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - The diff view and the merge tool set their own `wrap` over yours; both now use your setting
+- In the split layout, changing `wrap`, `linebreak` or `breakindent` in one column left the other as it was, so rows stopped lining up; both columns now change together
 - Closing the merge tool reset a `:setlocal wrap` you had on the result file; it's now kept
 - Window options from a markdown ftplugin, such as `spell`, had no effect in the comment window; they now apply there
 
