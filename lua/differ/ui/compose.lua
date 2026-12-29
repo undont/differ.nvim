@@ -70,6 +70,9 @@ function M.open(opts)
     end
 
     local win = open_split(buf, opts.layout, opts.anchor_win)
+    -- defaults for prose, set before the filetype so a markdown ftplugin can override them
+    set_local(win, "wrap", true)
+    set_local(win, "linebreak", true)
     -- set once the buffer is in its window, where an ftplugin's :setlocal has to land
     vim.bo[buf].filetype = "markdown"
     set_local(win, "number", false)

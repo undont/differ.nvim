@@ -224,7 +224,7 @@ require("differ").setup({
 })
 ```
 
-differ's windows use your `wrap`, `linebreak` and `breakindent`, except where the layout depends on them: the file panel, history list and thread peek never wrap, and the commit details float and PR overview always do.
+differ's windows use your `wrap`, `linebreak` and `breakindent`, except where the layout depends on them: the file panel, history list and thread peek never wrap, and the commit details float and PR overview always do. The comment window wraps at words by default; a markdown ftplugin can change that.
 
 The highlight groups differ defines are listed in [recipes](RECIPES.md#highlight-groups) (`:h differ-recipes-highlight-groups`); all carry `default = true`, so a `:highlight` of your own wins.
 

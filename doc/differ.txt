@@ -266,7 +266,8 @@ to its path; differ doesn’t search `PATH` for a binary.
 
 differ’s windows use your `wrap`, `linebreak` and `breakindent`, except where
 the layout depends on them: the file panel, history list and thread peek never
-wrap, and the commit details float and PR overview always do.
+wrap, and the commit details float and PR overview always do. The comment
+window wraps at words by default; a markdown ftplugin can change that.
 
 The highlight groups differ defines are listed in recipes
 <RECIPES.md#highlight-groups> (|differ-recipes-highlight-groups|); all carry

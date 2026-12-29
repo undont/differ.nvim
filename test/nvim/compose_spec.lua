@@ -105,29 +105,27 @@ describe("the compose window", function()
         end)
 
         for _, layout in ipairs({ "stacked", "split" }) do
-            it("uses the user's wrap and linebreak, " .. layout, function()
-                for _, value in ipairs({ true, false }) do
-                    vim.cmd("set " .. (value and "wrap linebreak" or "nowrap nolinebreak"))
-                    -- the window it splits off has its own
-                    vim.cmd("setlocal " .. (value and "nowrap nolinebreak" or "wrap linebreak"))
+            it("wraps at words whatever the user's wrap and linebreak, " .. layout, function()
+                for _, user in ipairs({ "wrap linebreak", "nowrap nolinebreak" }) do
+                    vim.cmd("set " .. user)
                     local state = open({ layout = layout })
-                    assert.are.equal(value, vim.wo[state.win].wrap)
-                    assert.are.equal(value, vim.wo[state.win].linebreak)
+                    assert.is_true(vim.wo[state.win].wrap)
+                    assert.is_true(vim.wo[state.win].linebreak)
                     state.handle.close()
                 end
             end)
         end
 
         it("takes the options a markdown ftplugin sets", function()
-            vim.cmd("set nowrap nolinebreak number")
+            vim.cmd("set wrap linebreak number")
             local ftplugin = vim.api.nvim_create_autocmd("FileType", {
                 pattern = "markdown",
-                command = "setlocal wrap linebreak spell number",
+                command = "setlocal nowrap nolinebreak spell number",
             })
             local state = open()
             vim.api.nvim_del_autocmd(ftplugin)
-            assert.is_true(vim.wo[state.win].wrap)
-            assert.is_true(vim.wo[state.win].linebreak)
+            assert.is_false(vim.wo[state.win].wrap)
+            assert.is_false(vim.wo[state.win].linebreak)
             assert.is_true(vim.wo[state.win].spell)
             assert.is_false(vim.wo[state.win].number) -- differ's own dressing still wins
             state.handle.close()
