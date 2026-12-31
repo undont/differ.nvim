@@ -79,6 +79,7 @@ Every group is defined with `default = true`, so a `:highlight` of your own wins
 | `differPanelHeader` / `differPanelRoot` / `differPanelHelp` | panel chrome (link `Title` / `Directory` / `Comment`) |
 | `differPanelOperation` / `differPanelContinue` | the in-progress operation's `(merging)` verb and its `:Differ continue` line in the panel header (link `WarningMsg` / `Special`) |
 | `differPanelDir` / `differPanelContext` | a tree directory row, and the dimmed `·parent/` trailer in the name listing |
+| `differPanelOpen` | the name of the file open in the diff (link `Type`) |
 | `differPanelAdd` / `differPanelModify` / `differPanelDelete` | the status glyph, by kind |
 | `differPanelRename` / `differPanelUnmerged` / `differPanelUntracked` | the status glyph, by kind |
 | `differPanelCountAdd` / `differPanelCountDelete` | the per-file +/- counts |

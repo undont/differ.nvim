@@ -122,7 +122,7 @@ function M.hidden_note(view)
     return ("%s (%s)"):format(text, key)
 end
 
--- panel winbar: a bar plus "file K/N" for the cursor's position in the file list
+-- panel winbar: a bar plus "file K/N" for the open file's position in the file list
 ---@return string
 function M.panel()
     local win = vim.g.statusline_winid
@@ -133,20 +133,21 @@ function M.panel()
     if not (panel and panel.winid == win) then
         return ""
     end
-    -- total = every file in the change set (fold-independent), not just the rows
-    -- currently visible; idx = the fold-independent number of the file at/before the
-    -- cursor, so the meter stays accurate when dirs are collapsed
+    -- both numbers count every file in the change set, folded or not. with no file open
+    -- the position is the file at/before the cursor
     local total = panel.file_total or 0
     if total == 0 then
         return ""
     end
-    local cur = vim.api.nvim_win_get_cursor(win)[1]
-    local idx
-    for i = math.min(cur, #panel.meta), 1, -1 do
-        local m = panel.meta[i]
-        if m and m.kind == "file" then
-            idx = m.file_index
-            break
+    local idx = panel.selected_key and panel.file_numbers[panel.selected_key]
+    if not idx then
+        local cur = vim.api.nvim_win_get_cursor(win)[1]
+        for i = math.min(cur, #panel.meta), 1, -1 do
+            local m = panel.meta[i]
+            if m and m.kind == "file" then
+                idx = m.file_index
+                break
+            end
         end
     end
     idx = math.max(idx or 1, 1)

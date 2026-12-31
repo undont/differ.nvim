@@ -2295,7 +2295,7 @@ function M.panel(opts)
             {
                 spec = panel_keys.toggle_local,
                 fn = function()
-                    local entry = panel and panel:current_entry()
+                    local entry = panel and panel:cursor_entry()
                     if not entry then
                         return
                     end
@@ -2436,7 +2436,7 @@ function M.panel(opts)
         -- one, stopping on a path that already failed
         local tried = {} ---@type table<string, true>
         while panel:is_alive() do
-            local entry = panel:current_entry()
+            local entry = panel:cursor_entry()
             if not entry or tried[entry.path] then
                 break
             end

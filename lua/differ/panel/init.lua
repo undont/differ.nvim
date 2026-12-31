@@ -15,6 +15,8 @@ local bind = require("differ.util.keymap").bind
 local highlights = require("differ.ui.highlights")
 
 local ns = vim.api.nvim_create_namespace("differ.panel")
+local open_ns = vim.api.nvim_create_namespace("differ.panel.open")
+local WINBAR_EXPR = '%!v:lua.require("differ.ui.winbar").panel()'
 local CTRL_D = vim.api.nvim_replace_termcodes("<C-d>", true, false, true)
 local CTRL_U = vim.api.nvim_replace_termcodes("<C-u>", true, false, true)
 
@@ -126,12 +128,12 @@ local LINE_HL = {
 ---@field lines string[]
 ---@field meta differ.panel.LineMeta[]
 ---@field file_total integer|nil  -- total files in the change set (fold-independent)
+---@field file_numbers table<string, integer>|nil  -- path -> 1-based position in the change set (fold-independent)
 ---@field add_total integer|nil  -- total additions across the change set (diff --stat, on the help line)
 ---@field del_total integer|nil  -- total deletions across the change set
 ---@field augroup integer|nil  -- autocmd group for the external-change refresh
 ---@field win_augroup integer|nil  -- autocmd group for the resize re-fit
----@field selected_row integer|nil  -- meta row of the last opened file; drives ]f/[f
----  and the show() cursor while the sidebar is hidden (no window to read from)
+---@field selected_row integer|nil  -- meta row of the open file, nil while a fold hides it
 ---@field selected_key string|nil  -- that file's identity, so render can re-derive the
 ---  row after a rebuild shuffles it
 ---@field left_at integer|nil  -- the row the opened file sat at when a rebuild dropped it
@@ -315,7 +317,7 @@ function Panel:render()
     -- absolute file numbering across the whole change set, in display order and
     -- independent of which dirs are folded, so the section counts + winbar meter
     -- stay accurate when collapsed (entry -> 1-based index)
-    local abs_of, total = {}, 0
+    local abs_of, numbers, total = {}, {}, 0
     -- diff --stat totals, summed over every file (fold-independent, like the count)
     local add_total, del_total = 0, 0
     for bi, sec in ipairs(self.sections) do
@@ -324,6 +326,7 @@ function Panel:render()
             if row.kind == "file" then
                 total = total + 1
                 abs_of[row.entry] = total
+                numbers[entry_key(row.entry)] = total
                 add_total = add_total + (row.entry.additions or 0)
                 del_total = del_total + (row.entry.deletions or 0)
             end
@@ -338,7 +341,7 @@ function Panel:render()
             rows = tree.rows(root, self.listing, self.collapsed[self:_section_key(bi)]),
         }
     end
-    self.file_total = total
+    self.file_total, self.file_numbers = total, numbers
     -- diff --stat totals, painted on the help line (the file count already sits in the
     -- winbar meter, so the totals show the +A -B the count doesn't repeat)
     self.add_total, self.del_total = add_total, del_total
@@ -407,6 +410,7 @@ function Panel:render()
     vim.api.nvim_buf_set_lines(self.bufnr, 0, -1, false, out.lines)
     vim.bo[self.bufnr].modifiable = false
     self:_highlight()
+    self:_paint_open()
 end
 
 -- paint section/dir/status highlights from the line metadata
@@ -534,6 +538,22 @@ function Panel:_highlight()
             end
         end
     end
+end
+
+-- mark the open file's row, which the cursor needn't be on
+function Panel:_paint_open()
+    if self.progress and self:is_open() then
+        set_wo(self.winid, "winbar", WINBAR_EXPR) -- redraws the meter; an extmark alone doesn't
+    end
+    vim.api.nvim_buf_clear_namespace(self.bufnr, open_ns, 0, -1)
+    local m = self.selected_row and self.meta[self.selected_row]
+    if not (m and m.kind == "file") then
+        return
+    end
+    vim.api.nvim_buf_set_extmark(self.bufnr, open_ns, self.selected_row - 1, m.name_col, {
+        end_col = m.context_col or #self.lines[self.selected_row],
+        hl_group = "differPanelOpen",
+    })
 end
 
 -- `reads` is what the reload behind this one read from git, nil outside a reload
@@ -682,11 +702,15 @@ function Panel:_open(entry, keep_focus)
     vim.api.nvim_set_current_win(self:_ensure_origin())
     local opened = self.on_select(entry) ~= false
     if opened then
-        -- every selection path sets selected_row then lands here, so this is the one
-        -- place the opened file's identity has to be recorded for render to re-derive it
+        -- on_select can refresh the list, which moves rows
         self.selected_key = entry_key(entry)
+        self.selected_row = self:_row_of_key(self.selected_key)
+        if self:is_open() and self.selected_row then
+            vim.api.nvim_win_set_cursor(self.winid, { self.selected_row, 0 })
+        end
         self.left_at = nil
         self.walk_order = self:_file_keys()
+        self:_paint_open()
     end
     if not keep_focus and self.winid and vim.api.nvim_win_is_valid(self.winid) then
         vim.api.nvim_set_current_win(self.winid)
@@ -707,7 +731,6 @@ function Panel:select(keep_focus)
     if m.kind == "dir" then
         self:toggle_fold(m.section, m.path)
     elseif m.kind == "file" then
-        self.selected_row = lnum
         return self:_open(m.entry, keep_focus)
     end
     return false
@@ -1015,78 +1038,155 @@ function Panel:_file_row(lnum, direction, wrap)
     return nil, false
 end
 
--- open the file row at or after the cursor, else the nearest one before it. for when a
--- file leaves the list from under the cursor (a whole-file revert): the diff window
--- would otherwise be left showing something that no longer exists. false when the list
--- holds no files at all. steps from the live cursor when the sidebar is visible, else
--- from the last opened row, like ]f/[f, so a hidden sidebar still hands the diff over
+-- open the file row at or after the open file's place, else the nearest one before it.
+-- for when the open file leaves the list (a whole-file revert): the diff window would
+-- otherwise be left showing something that no longer exists. false when the list holds
+-- no files at all
 ---@param keep_focus boolean|nil
 ---@return boolean opened
 function Panel:open_nearest(keep_focus)
     if not self:is_alive() then
         return false
     end
-    local lnum = self:is_open() and vim.api.nvim_win_get_cursor(self.winid)[1]
-        or self.selected_row
-        or self:_first_file_line()
-    -- _file_row starts one past its argument, so step back one to include the cursor's
-    -- own row: after a refresh that's the entry which slid up into the departed one
-    local row = self:_file_row(lnum - 1, "next", false) or self:_file_row(lnum + 1, "prev", false)
+    local lnum = self:_open_row() or self:_cursor_row() or self:_first_file_line()
+    -- _file_row starts one past its argument, so step back one to include the row
+    -- itself: after a refresh that's the entry which slid up into the departed one
+    local row = self:_file_row(lnum - 1, "next", false) or self:_file_row(lnum, "prev", false)
     if not row then
         return false
-    end
-    self.selected_row = row
-    if self:is_open() then
-        vim.api.nvim_win_set_cursor(self.winid, { row, 0 })
     end
     self:_open(self.meta[row].entry, keep_focus)
     return true
 end
 
--- ]f / [f: move to the next/prev file row and open it (lockstep file stepping).
--- wraps at the ends by default (notifying, since it's otherwise not obvious you
--- cycled back rather than simply moved); `wrap == false` (the staging review flow)
--- stops at them instead. `keep_focus` is threaded to `_open` so in-view stepping
--- stays in the diff window. returns whether a file was actually opened (false at a
--- no-wrap list end)
+-- the open file's entry and section index, whether or not a fold hides its row
+---@return differ.FileEntry|nil entry, integer|nil section
+function Panel:open_entry()
+    for si, sec in ipairs(self.sections) do
+        for _, e in ipairs(sec.entries) do
+            if entry_key(e) == self.selected_key then
+                return e, si
+            end
+        end
+    end
+    return nil, nil
+end
+
+---@return integer|nil
+function Panel:_cursor_row()
+    return self:is_open() and vim.api.nvim_win_get_cursor(self.winid)[1] or nil
+end
+
+-- where the open file sat before it left the list, nil while it's listed
+---@return integer|nil
+function Panel:_vacated_row()
+    if not self.left_at or self:open_entry() then
+        return nil
+    end
+    return math.min(self.left_at, #self.meta + 1)
+end
+
+-- the collapsed dir row hiding the open file
+---@return integer|nil
+function Panel:_folded_row()
+    local entry, section = self:open_entry()
+    if not entry then
+        return nil
+    end
+    for i, m in ipairs(self.meta) do
+        if m.kind == "dir" and m.collapsed and m.section == section then
+            if vim.startswith(entry.path, m.dir_path .. "/") then
+                return i
+            end
+        end
+    end
+    return nil
+end
+
+-- the row standing for the open file, nil when nothing has been opened
+---@return integer|nil
+function Panel:_open_row()
+    return self.selected_row or self:_folded_row() or self:_vacated_row()
+end
+
+-- the panel's ]f / [f: open the next/prev file row from the cursor
 ---@param direction "next"|"prev"
 ---@param keep_focus boolean|nil
 ---@param wrap? boolean  -- default true; false stops at the list ends
 ---@return boolean moved
 function Panel:goto_file(direction, keep_focus, wrap)
-    -- step from the live cursor when the sidebar is visible, else from the last
-    -- opened row so ]f/[f keeps working with the panel hidden
-    local from = self:is_open() and vim.api.nvim_win_get_cursor(self.winid)[1]
-        or self.selected_row
-        or self.left_at
-        or self:_first_file_line()
-    -- the opened file left the list and the cursor hasn't moved off where it was: the
-    -- row that slid into its place is the next one
-    if direction == "next" and not self.selected_row and from == self.left_at then
+    local from = self:_cursor_row() or self:_open_row() or self:_first_file_line()
+    return self:_step_from(from, direction, keep_focus, wrap)
+end
+
+-- the diff's file steps: open the next/prev file row from the open file, wherever the
+-- panel cursor is
+---@param direction "next"|"prev"
+---@param keep_focus boolean|nil
+---@param wrap? boolean  -- default true; false stops at the list ends
+---@return boolean moved
+function Panel:step_open_file(direction, keep_focus, wrap)
+    local from = self:_open_row() or self:_cursor_row() or self:_first_file_line()
+    return self:_step_from(from, direction, keep_focus, wrap)
+end
+
+-- every file a step from `from` can reach, nearest first
+---@param from integer
+---@param direction "next"|"prev"
+---@param wrap? boolean
+---@return { key: string, wrapped: boolean }[]
+function Panel:_steps_from(from, direction, wrap)
+    local out = {}
+    local row, wrapped = self:_file_row(from, direction, wrap)
+    local first, came_round = row, false
+    while row do
+        came_round = came_round or wrapped
+        out[#out + 1] = { key = entry_key(self.meta[row].entry), wrapped = came_round }
+        row, wrapped = self:_file_row(row, direction, wrap)
+        if row == first then
+            break
+        end
+    end
+    return out
+end
+
+-- open the next/prev file row from `from`, passing any that fail to open. wraps at the ends by default (notifying,
+-- since it's otherwise not obvious you cycled back rather than simply moved).
+-- `keep_focus` is threaded to `_open` so in-view stepping stays in the diff window.
+-- returns false when no file opened, at a no-wrap list end
+---@param from integer
+---@param direction "next"|"prev"
+---@param keep_focus boolean|nil
+---@param wrap? boolean
+---@return boolean moved
+function Panel:_step_from(from, direction, keep_focus, wrap)
+    -- the row that slid into the departed file's place is the next one
+    if direction == "next" and from == self:_vacated_row() then
         from = from - 1
     end
-    local i, wrapped = self:_file_row(from, direction, wrap)
-    if not i then
-        return false
+    local left, open_row = self:open_entry(), self.selected_row
+    for _, step in ipairs(self:_steps_from(from, direction, wrap)) do
+        -- a failed open can refresh the list, so the row is looked up by path
+        local row = self:_row_of_key(step.key)
+        local entry = row and self.meta[row].entry
+        if entry and self:_open(entry, keep_focus) then
+            if self.on_step then
+                -- a step from another row can land on the open file, which leaves nothing
+                local stayed = entry == left and from ~= open_row
+                self.on_step(direction, not stayed and left or nil, entry)
+            end
+            if step.wrapped then
+                vim.notify(
+                    direction == "next" and "differ: wrapped to the first file"
+                        or "differ: wrapped to the last file",
+                    vim.log.levels.INFO
+                )
+            end
+            return true
+        end
     end
-    -- the file being left, for an optional session step hook (the pr forward-auto-mark)
-    local left = self.meta[from] and self.meta[from].kind == "file" and self.meta[from].entry or nil
-    self.selected_row = i
-    if self:is_open() then
-        vim.api.nvim_win_set_cursor(self.winid, { i, 0 })
-    end
-    self:_open(self.meta[i].entry, keep_focus)
-    if self.on_step then
-        self.on_step(direction, left, self.meta[i].entry)
-    end
-    if wrapped then
-        vim.notify(
-            direction == "next" and "differ: wrapped to the first file"
-                or "differ: wrapped to the last file",
-            vim.log.levels.INFO
-        )
-    end
-    return true
+    -- a refresh that emptied the list ended the session and reported it
+    return not self:is_alive()
 end
 
 -- the first/last file row. a pure rename lands like any other: it diffs to nothing but
@@ -1267,10 +1367,6 @@ function Panel:step_review(direction, staged, keep_focus, refused)
         local row = self:_row_of_key(key)
         local e = row and self.meta[row].entry
         if e and key ~= self.selected_key and self:_walk_wants(e, staged) then
-            self.selected_row = row
-            if self:is_open() then
-                vim.api.nvim_win_set_cursor(self.winid, { row, 0 })
-            end
             if self:_open(e, keep_focus) then
                 -- the review flow's own wrap notice: `goto_file`'s would claim the first
                 -- file, and this landed on the first one with anything left to do
@@ -1370,21 +1466,17 @@ function Panel:goto_section(direction, keep_focus)
     end
     local file = self:_section_first_file(target)
     if file then
-        self.selected_row = file
-        if self:is_open() then
-            vim.api.nvim_win_set_cursor(self.winid, { file, 0 })
-        end
         self:_open(self.meta[file].entry, keep_focus)
     elseif self:is_open() then
         vim.api.nvim_win_set_cursor(self.winid, { target, 0 })
     end
 end
 
--- the file selection's entry: the live cursor row when the sidebar is open, else the
--- last opened row (so it works with the panel hidden). nil if neither is a file row
+-- the entry under the cursor, or the open file's while the sidebar is hidden. nil if
+-- that isn't a file row
 ---@return differ.FileEntry|nil
-function Panel:current_entry()
-    local row = self:is_open() and vim.api.nvim_win_get_cursor(self.winid)[1] or self.selected_row
+function Panel:cursor_entry()
+    local row = self:_cursor_row() or self.selected_row
     local m = row and self.meta[row]
     return m and m.kind == "file" and m.entry or nil
 end
@@ -1397,10 +1489,6 @@ end
 function Panel:goto_path(path, keep_focus)
     for i, m in ipairs(self.meta) do
         if m.kind == "file" and m.entry.path == path then
-            self.selected_row = i
-            if self:is_open() then
-                vim.api.nvim_win_set_cursor(self.winid, { i, 0 })
-            end
             self:_open(m.entry, keep_focus)
             return true
         end
@@ -1419,6 +1507,7 @@ function Panel:mark_selected(entry)
         return
     end
     self.selected_row, self.selected_key = row, key
+    self:_paint_open()
     if self:is_open() then
         pcall(vim.api.nvim_win_set_cursor, self.winid, { row, 0 })
     end
@@ -1495,8 +1584,7 @@ function Panel:_setup_window()
     set_wo(win, "cursorline", true)
     set_wo(win, "cursorlineopt", "line")
     if self.progress then
-        -- a `%!` expression so the file-position meter tracks the cursor on each redraw
-        set_wo(win, "winbar", '%!v:lua.require("differ.ui.winbar").panel()')
+        set_wo(win, "winbar", WINBAR_EXPR)
     end
     if self.position == "left" or self.position == "right" then
         set_wo(win, "winfixwidth", true)

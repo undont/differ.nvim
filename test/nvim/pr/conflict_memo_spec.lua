@@ -234,11 +234,74 @@ describe("pr blob memo across a conflict refresh", function()
         h.held[1].cb(nil, { base = { content = "c-base\n" }, head = { content = "c.txt-head\n" } })
         vim.wait(50)
 
-        assert.are.equal("a.txt", s.panel:current_entry().path)
+        assert.are.equal("a.txt", s.panel:cursor_entry().path)
         assert.is_false(
             has_line(shown_lines(s), "c.txt-head"),
             "a blob for the file stepped away from rendered over the shown one"
         )
         assert.is_truthy(s.versions["c.txt"]) -- still memoed for when it is stepped to
+    end)
+
+    -- a session on a.txt, with `hold` in flight whenever it is fetched
+    local function open_files(hold)
+        local h = stub_sidecar(hold)
+        restore = h.restore
+        pr.show(PR, { land = "files" })
+        assert.is_true(vim.wait(1000, function()
+            local s = pr.current_session()
+            return s ~= nil and s.panel ~= nil and has_line(shown_lines(s), "a.txt-head")
+        end))
+        return h, pr.current_session()
+    end
+
+    it("renders the opened file when the panel cursor moves while it loads", function()
+        local h, s = open_files("c.txt")
+        s.panel:goto_path("c.txt")
+        assert.is_true(vim.wait(1000, function()
+            return #h.held > 0
+        end))
+        s.panel:focus_file("b.txt")
+        h.held[1].cb(nil, { base = { content = "c-base\n" }, head = { content = "c.txt-head\n" } })
+        assert.is_true(vim.wait(1000, function()
+            return has_line(shown_lines(s), "c.txt-head")
+        end))
+    end)
+
+    it("re-sources the open file after the head moves, not the panel cursor's", function()
+        local h, s = open_files("none")
+        s.panel:focus_file("c.txt")
+        h.move_head()
+        local refreshed = false
+        pr.handle_conflict(function()
+            refreshed = true
+        end)
+        assert.is_true(vim.wait(1000, function()
+            return refreshed and s.versions["a.txt"] ~= nil
+        end))
+        vim.wait(50)
+        assert.is_true(has_line(shown_lines(s), "a.txt-head"))
+    end)
+
+    it("marks the open file viewed on a forward step, not the panel cursor's", function()
+        local _, s = open_files("none")
+        s.panel:focus_file("c.txt")
+        s.view:step_file("next")
+        assert.are.equal("b.txt", s.panel:open_entry().path)
+        assert.is_true(s.entries[1].viewed)
+        assert.is_false(s.entries[2].viewed)
+        assert.is_false(s.entries[3].viewed)
+    end)
+
+    it("]u steps from the open file in the diff and marks it viewed", function()
+        local _, s = open_files("none")
+        s.panel:focus_file("c.txt")
+        for _, m in ipairs(s.diff_extra_keymaps) do
+            if m.desc == "next unviewed file" then
+                m.fn()
+            end
+        end
+        assert.are.equal("b.txt", s.panel:open_entry().path)
+        assert.is_true(s.entries[1].viewed)
+        assert.is_false(s.entries[3].viewed)
     end)
 end)

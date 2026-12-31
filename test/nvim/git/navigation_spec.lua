@@ -535,6 +535,40 @@ describe(":Differ diff hunk staging", function()
         p:close()
     end)
 
+    it("]c / [c step from the open file with the panel cursor on another row", function()
+        local root = fresh_repo()
+        for _, f in ipairs({ "b", "c", "d" }) do
+            write(root .. "/" .. f .. ".lua", "1\n2\n")
+        end
+        git(root, "add", ".")
+        git(root, "commit", "-q", "-m", "more files")
+        for _, f in ipairs({ "a", "b", "c", "d" }) do
+            write(root .. "/" .. f .. ".lua", "1x\n2\n")
+        end
+        vim.cmd.edit(root .. "/b.lua")
+
+        local p, v = open_panel()
+        assert.are.equal("b.lua", v.model.path)
+        _G.notifs = {}
+        vim.api.nvim_win_set_cursor(p.winid, { file_line(p, "d.lua"), 0 })
+        v:goto_hunk("next")
+        assert.are.equal("c.lua", v.model.path)
+
+        -- pressed in the panel, it drives the diff the same way
+        vim.api.nvim_set_current_win(p.winid)
+        vim.api.nvim_win_set_cursor(p.winid, { file_line(p, "a.lua"), 0 })
+        require("differ").goto_hunk("next")
+        assert.are.equal("d.lua", v.model.path)
+        assert.are.equal(p.winid, vim.api.nvim_get_current_win())
+
+        vim.api.nvim_win_set_cursor(p.winid, { file_line(p, "a.lua"), 0 })
+        vim.api.nvim_win_set_cursor(p.origin_win, { 1, 0 })
+        v:goto_hunk("prev")
+        assert.are.equal("c.lua", v.model.path)
+        assert.are.same({}, _G.notifs)
+        p:close()
+    end)
+
     it(
         "a superseding :Differ <rev> closes a live log session, not just leaves it dangling",
         function()
