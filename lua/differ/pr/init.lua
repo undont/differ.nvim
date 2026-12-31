@@ -332,8 +332,8 @@ local function toggle_viewed()
 end
 
 -- ]u/[u: jump to the nearest unviewed file (no wrap; notify when none remain).
--- scans from the open file in the diff, from the cursor in the panel. forward nav marks
--- the file being left as viewed, like ]f; backward never does
+-- scans from the open file. forward nav marks the file being left as viewed, like ]f;
+-- backward never does
 ---@param direction "next"|"prev"
 ---@param keep_focus boolean  -- true when invoked from the diff (stay in the diff window)
 local function nav_unviewed(direction, keep_focus)
@@ -341,15 +341,14 @@ local function nav_unviewed(direction, keep_focus)
         return
     end
     local open = session.panel:open_entry()
-    local cur = keep_focus and open or session.panel:cursor_entry()
-    local from = viewed.index_of(session.entries, cur) or 0
+    local from = viewed.index_of(session.entries, open or session.panel:cursor_entry()) or 0
     local target = viewed.next_unviewed(session.entries, from, direction)
     if not target then
         return notify(
             direction == "next" and "no more unviewed files" or "no previous unviewed files"
         )
     end
-    if direction == "next" and open and open ~= session.entries[target] then
+    if direction == "next" and open then
         mark_viewed(open, true)
     end
     session.panel:goto_path(session.entries[target].path, keep_focus)

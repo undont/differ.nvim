@@ -292,6 +292,20 @@ describe("pr blob memo across a conflict refresh", function()
         assert.is_false(s.entries[3].viewed)
     end)
 
+    it("]u in the panel steps from the open file and marks it viewed", function()
+        local _, s = open_files("none")
+        s.panel:focus_file("b.txt")
+        for _, m in ipairs(s.panel.extra_keymaps) do
+            if m.desc == "next unviewed file" then
+                m.fn()
+            end
+        end
+        assert.are.equal("b.txt", s.panel:open_entry().path)
+        assert.is_true(s.entries[1].viewed)
+        assert.is_false(s.entries[2].viewed)
+        assert.are.equal(s.panel.winid, vim.api.nvim_get_current_win())
+    end)
+
     it("]u steps from the open file in the diff and marks it viewed", function()
         local _, s = open_files("none")
         s.panel:focus_file("c.txt")
