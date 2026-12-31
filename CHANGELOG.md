@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- `]c`, `[c`, `]f` and `[f` in the diff started from the panel cursor, so they could skip files or report no next hunk; they now start from the open file
+- `]c`, `[c`, `]f` and `[f` started from the panel cursor, so they could skip files or report no next hunk; they now start from the open file
 - `]c` and `]f` stopped on a file that had nothing left to show; they now go on to the next one
 - Reverting a whole file opened the file nearest the panel cursor; it now opens the one next to the reverted file
 - In a pull request, stepping forward could mark the file under the panel cursor as viewed; it now marks the file you were reading

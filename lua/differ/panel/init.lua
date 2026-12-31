@@ -1109,27 +1109,6 @@ function Panel:_open_row()
     return self.selected_row or self:_folded_row() or self:_vacated_row()
 end
 
--- the panel's ]f / [f: open the next/prev file row from the cursor
----@param direction "next"|"prev"
----@param keep_focus boolean|nil
----@param wrap? boolean  -- default true; false stops at the list ends
----@return boolean moved
-function Panel:goto_file(direction, keep_focus, wrap)
-    local from = self:_cursor_row() or self:_open_row() or self:_first_file_line()
-    return self:_step_from(from, direction, keep_focus, wrap)
-end
-
--- the diff's file steps: open the next/prev file row from the open file, wherever the
--- panel cursor is
----@param direction "next"|"prev"
----@param keep_focus boolean|nil
----@param wrap? boolean  -- default true; false stops at the list ends
----@return boolean moved
-function Panel:step_open_file(direction, keep_focus, wrap)
-    local from = self:_open_row() or self:_cursor_row() or self:_first_file_line()
-    return self:_step_from(from, direction, keep_focus, wrap)
-end
-
 -- every file a step from `from` can reach, nearest first
 ---@param from integer
 ---@param direction "next"|"prev"
@@ -1150,30 +1129,29 @@ function Panel:_steps_from(from, direction, wrap)
     return out
 end
 
--- open the next/prev file row from `from`, passing any that fail to open. wraps at the ends by default (notifying,
--- since it's otherwise not obvious you cycled back rather than simply moved).
--- `keep_focus` is threaded to `_open` so in-view stepping stays in the diff window.
--- returns false when no file opened, at a no-wrap list end
----@param from integer
+-- ]f / [f: open the next/prev file from the open file, wherever the panel cursor is,
+-- passing any that fail to open. wraps at the ends by default (notifying, since it's
+-- otherwise not obvious you cycled back rather than simply moved). `keep_focus` is
+-- threaded to `_open` so in-view stepping stays in the diff window. returns false when
+-- no file opened, at a no-wrap list end
 ---@param direction "next"|"prev"
 ---@param keep_focus boolean|nil
----@param wrap? boolean
+---@param wrap? boolean  -- default true; false stops at the list ends
 ---@return boolean moved
-function Panel:_step_from(from, direction, keep_focus, wrap)
+function Panel:goto_file(direction, keep_focus, wrap)
+    local from = self:_open_row() or self:_cursor_row() or self:_first_file_line()
     -- the row that slid into the departed file's place is the next one
     if direction == "next" and from == self:_vacated_row() then
         from = from - 1
     end
-    local left, open_row = self:open_entry(), self.selected_row
+    local left = self:open_entry()
     for _, step in ipairs(self:_steps_from(from, direction, wrap)) do
         -- a failed open can refresh the list, so the row is looked up by path
         local row = self:_row_of_key(step.key)
         local entry = row and self.meta[row].entry
         if entry and self:_open(entry, keep_focus) then
             if self.on_step then
-                -- a step from another row can land on the open file, which leaves nothing
-                local stayed = entry == left and from ~= open_row
-                self.on_step(direction, not stayed and left or nil, entry)
+                self.on_step(direction, left, entry)
             end
             if step.wrapped then
                 vim.notify(

@@ -82,27 +82,20 @@ describe("panel navigation", function()
         return p, picked
     end
 
-    it("steps the diff's files from the open file, wherever the cursor is", function()
+    it("]f / [f step from the open file, wherever the cursor is", function()
         local files = { fe("a.lua"), fe("b.lua"), fe("c.lua"), fe("d.lua") }
         for _, cursor in ipairs({ "a.lua", "b.lua", "c.lua", "d.lua" }) do
             local p, picked = stray(files, "b.lua", cursor)
-            assert.is_true(p:step_open_file("next", true, false))
+            assert.is_true(p:goto_file("next", true, false))
             assert.are.equal("c.lua", picked[#picked].path)
             assert.are.equal(3, vim.api.nvim_win_get_cursor(p.winid)[1])
             p:close()
 
             p, picked = stray(files, "b.lua", cursor)
-            assert.is_true(p:step_open_file("prev", true, false))
+            assert.is_true(p:goto_file("prev", true, false))
             assert.are.equal("a.lua", picked[#picked].path)
             p:close()
         end
-    end)
-
-    it("steps ]f in the panel from the cursor", function()
-        local p, picked = stray({ fe("a.lua"), fe("b.lua"), fe("c.lua") }, "a.lua", "b.lua")
-        p:goto_file("next")
-        assert.are.equal("c.lua", picked[#picked].path)
-        p:close()
     end)
 
     it("steps from the folded directory holding the open file", function()
@@ -111,7 +104,7 @@ describe("panel navigation", function()
         local p, picked = stray(files, "src/c.lua", "z.lua")
         p:toggle_fold(1, "src")
         assert.is_nil(p.selected_row)
-        p:step_open_file("next", true, false)
+        p:goto_file("next", true, false)
         assert.are.equal("y.lua", picked[#picked].path)
         p:close()
     end)
@@ -129,7 +122,7 @@ describe("panel navigation", function()
             local files = { fe("a.lua"), fe("b.lua"), fe("c.lua"), fe("d.lua") }
             local p, picked = stray(files, "b.lua", "d.lua", opts)
             p:refresh()
-            p:step_open_file(direction, true, false)
+            p:goto_file(direction, true, false)
             assert.are.equal(want, picked[#picked].path)
             p:close()
         end
@@ -161,13 +154,10 @@ describe("panel navigation", function()
                 lefts[#lefts + 1] = left and left.path or "none"
             end,
         }
-        local files = { fe("a.lua"), fe("b.lua"), fe("c.lua") }
-        local p = stray(files, "a.lua", "b.lua", opts)
-        p:goto_file("next") -- opens c.lua from b.lua's row
-        p:focus_file("b.lua")
-        p:goto_file("next") -- lands back on c.lua, which is still open
+        local p = stray({ fe("a.lua"), fe("b.lua"), fe("c.lua") }, "a.lua", "c.lua", opts)
+        p:goto_file("next")
         p:close()
-        assert.are.same({ "a.lua", "none" }, lefts)
+        assert.are.same({ "a.lua" }, lefts)
     end)
 
     -- a panel on a.lua where the paths in `stale` fail to open and stay listed
@@ -190,7 +180,7 @@ describe("panel navigation", function()
     it("steps past a file that fails to open", function()
         local files = { fe("a.lua"), fe("b.lua"), fe("c.lua") }
         local p, opened = failing(files, { ["b.lua"] = true })
-        assert.is_true(p:step_open_file("next", true, false))
+        assert.is_true(p:goto_file("next", true, false))
         assert.are.same({ "a.lua", "c.lua" }, opened)
         p:close()
     end)
@@ -198,7 +188,7 @@ describe("panel navigation", function()
     it("stays on the open file when nothing past it opens", function()
         local files = { fe("a.lua"), fe("b.lua"), fe("c.lua") }
         local p, opened = failing(files, { ["b.lua"] = true, ["c.lua"] = true })
-        assert.is_false(p:step_open_file("next", true, false))
+        assert.is_false(p:goto_file("next", true, false))
         assert.are.same({ "a.lua" }, opened)
         assert.are.equal("a.lua", p.meta[p.selected_row].entry.path)
         assert.are.equal(p.selected_row, vim.api.nvim_win_get_cursor(p.winid)[1])
@@ -227,7 +217,7 @@ describe("panel navigation", function()
             return out
         end
         assert.are.same({ "b.lua" }, marked())
-        p:step_open_file("prev", true)
+        p:goto_file("prev", true)
         assert.are.same({ "a.lua" }, marked())
         p:close()
     end)
