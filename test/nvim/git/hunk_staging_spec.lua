@@ -299,7 +299,7 @@ describe(":Differ diff hunk staging", function()
         vim.cmd.edit(root .. "/a.lua")
 
         local p = open_panel()
-        assert.are.equal("M", p:current_entry().status)
+        assert.are.equal("M", p:cursor_entry().status)
 
         _G.notifs = {}
         os.remove(root .. "/a.lua") -- a modification becomes a deletion
@@ -493,7 +493,7 @@ describe(":Differ diff hunk staging", function()
         local p, v = open_panel()
         assert.are.equal("staged", v:_hunk_state(1))
         assert.are.equal("unstaged", v:_hunk_state(2))
-        local before = p:current_entry()
+        local before = p:cursor_entry()
         assert.are.equal("a.lua", before.path)
         assert.are.equal("M", before.y)
 
@@ -506,7 +506,7 @@ describe(":Differ diff hunk staging", function()
 
         -- a.lua moved to the Staged section; the cursor follows the file there rather
         -- than staying on the line z.lua just slid into
-        local after = p:current_entry()
+        local after = p:cursor_entry()
         assert.are.equal("a.lua", after.path)
         assert.are.equal(" ", after.y)
         -- and the selection ]f / [f step from tracks it too

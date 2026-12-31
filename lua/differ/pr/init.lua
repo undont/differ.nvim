@@ -285,7 +285,7 @@ local function show_file(entry, focus_line)
         -- the render additionally waits on a visible sidebar (the overview hop hides it)
         -- and on `entry` still being the shown file: a blob for a file stepped away from
         -- mid-flight would otherwise land over the one stepped to
-        local cur = s.panel and s.panel:is_open() and s.panel:current_entry()
+        local cur = s.panel and s.panel:is_open() and s.panel:open_entry()
         if cur and cur.path == entry.path then
             render(vers)
         end
@@ -325,30 +325,31 @@ end
 
 -- <Tab>: flip the viewed checkbox of the file under the panel cursor
 local function toggle_viewed()
-    local entry = session and session.panel and session.panel:current_entry()
+    local entry = session and session.panel and session.panel:cursor_entry()
     if entry then
         mark_viewed(entry, not entry.viewed)
     end
 end
 
 -- ]u/[u: jump to the nearest unviewed file (no wrap; notify when none remain).
--- forward nav marks the file being left as viewed, like ]f; backward never does
+-- scans from the open file. forward nav marks the file being left as viewed, like ]f;
+-- backward never does
 ---@param direction "next"|"prev"
 ---@param keep_focus boolean  -- true when invoked from the diff (stay in the diff window)
 local function nav_unviewed(direction, keep_focus)
     if not (session and session.panel) then
         return
     end
-    local cur = session.panel:current_entry()
-    local from = viewed.index_of(session.entries, cur) or 0
+    local open = session.panel:open_entry()
+    local from = viewed.index_of(session.entries, open or session.panel:cursor_entry()) or 0
     local target = viewed.next_unviewed(session.entries, from, direction)
     if not target then
         return notify(
             direction == "next" and "no more unviewed files" or "no previous unviewed files"
         )
     end
-    if direction == "next" and cur then
-        mark_viewed(cur, true)
+    if direction == "next" and open then
+        mark_viewed(open, true)
     end
     session.panel:goto_path(session.entries[target].path, keep_focus)
 end
@@ -486,7 +487,7 @@ function M.handle_conflict(on_ready)
         require("differ.pr.threads").invalidate(s) -- refetch against the fresh head
         -- the memo drop above is the reconciliation; re-sourcing is a ui touch, so it
         -- waits on a visible sidebar and a hidden one just refetches on re-entry
-        local cur = s.panel:is_open() and s.panel:current_entry()
+        local cur = s.panel:is_open() and s.panel:open_entry()
         if cur then
             show_file(cur) -- re-source the diff + overlay at the new head
         end

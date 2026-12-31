@@ -152,6 +152,9 @@ FILE PANEL                        *differ-recipes-highlight-groups-file-panel*
                                       dimmed ·parent/ trailer in the name
                                       listing
 
+  differPanelOpen                     the name of the file open in the
+                                      diff (link Type)
+
   differPanelAdd / differPanelModify  the status glyph, by kind
   / differPanelDelete                 
 

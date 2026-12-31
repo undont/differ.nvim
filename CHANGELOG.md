@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- The file panel highlights the name of the file open in the diff (`differPanelOpen`)
+
+### Changed
+
+- `file K/N` in the panel winbar counts from the open file, not the panel cursor
+
+### Fixed
+
+- `]c`, `[c`, `]f` and `[f` started from the panel cursor, so they could skip files or report no next hunk; they now start from the open file, as do `]u` and `[u` in a pull request
+- `]c` and `]f` stopped on a file that had nothing left to show; they now go on to the next one
+- Reverting a whole file opened the file nearest the panel cursor; it now opens the one next to the reverted file
+- In a pull request, stepping forward could mark the file under the panel cursor as viewed; it now marks the file you were reading
+- In a pull request, moving the panel cursor while a file loaded left its diff unshown, and a refresh after new commits could switch files; both now keep to the open file
+
+## [0.2.58] — 2026-12-31
+
 ### Removed
 
 - The `wrap` option. The diff view now follows your own `wrap`; delete the line from `setup()`, or differ warns about an unknown option

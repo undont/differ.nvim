@@ -1123,8 +1123,7 @@ function View:step_file(direction, wrap, keep_focus)
     if history and history:is_open() then
         return history:step(direction, true)
     end
-    -- sidebar hidden but the panel session is live: step from internal selection so
-    -- ]f / [f still walk files with no panel window to read the cursor from
+    -- sidebar hidden but the panel session is live
     if panel then
         return panel:goto_file(direction, keep_focus, wrap)
     end

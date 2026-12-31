@@ -45,6 +45,8 @@ local LINKS = {
     differPanelOperation = { link = "WarningMsg" },
     differPanelContinue = { link = "Special" },
     differPanelDir = { link = "Directory" },
+    -- the open file's name
+    differPanelOpen = { link = "Type" },
     -- dimmed "·parent/" trailer after a basename in the name listing
     differPanelContext = { link = "Comment" },
     -- history panel commit rows: the author column (sha reuses differPanelDir,
