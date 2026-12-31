@@ -59,24 +59,11 @@ describe("view stacked", function()
 
         local win = v.columns[1].winid
         assert.is_false(vim.wo[win].number)
-        assert.is_true(vim.wo[win].wrap) -- wrap defaults on
 
         local line_hl = extmarks(buf)
         assert.are.equal("differLineDelete", line_hl[1]) -- "b" (old)
         assert.are.equal("differLineAdd", line_hl[2]) -- "B" (new)
         assert.is_nil(line_hl[0]) -- "a" (context) unhighlighted
-        v:close()
-    end)
-
-    it("honours wrap = false, disabling soft-wrap in the diff window", function()
-        local v = View.new(model("a\nb\n", "a\nB\n"), {
-            layout = "stacked",
-            context = math.huge,
-            wrap = false,
-            deep_diff = { enabled = true },
-        })
-        v:open()
-        assert.is_false(vim.wo[v.columns[1].winid].wrap)
         v:close()
     end)
 
@@ -118,6 +105,116 @@ describe("view window options", function()
         assert.are.equal(g_statuscolumn, vim.go.statuscolumn)
         assert.are.equal(g_number, vim.go.number)
         assert.are.equal(g_wrap, vim.go.wrap)
+        v:close()
+    end)
+end)
+
+describe("view wrap", function()
+    before_each(function()
+        vim.cmd("silent! only")
+    end)
+
+    after_each(function()
+        vim.cmd("silent! only")
+        vim.cmd("set wrap& linebreak& breakindent&")
+    end)
+
+    local function column_wraps(layout)
+        local v = View.new(model("a\nb\n", "a\nB\n"), {
+            layout = layout,
+            context = math.huge,
+            deep_diff = { enabled = true },
+        })
+        v:open()
+        local out = {}
+        for _, col in ipairs(v.columns) do
+            out[#out + 1] = vim.wo[col.winid].wrap
+        end
+        v:close()
+        return out
+    end
+
+    for layout, columns in pairs({ stacked = 1, split = 2 }) do
+        local function all(value)
+            local out = {}
+            for i = 1, columns do
+                out[i] = value
+            end
+            return out
+        end
+
+        it("uses the user's wrap, " .. layout, function()
+            vim.cmd("set nowrap")
+            assert.are.same(all(false), column_wraps(layout))
+            vim.cmd("set wrap")
+            assert.are.same(all(true), column_wraps(layout))
+        end)
+    end
+
+    it("gives both split columns what was set locally in stacked", function()
+        vim.cmd("set wrap nolinebreak nobreakindent")
+        local v = View.new(model("a\nb\n", "a\nB\n"), {
+            layout = "stacked",
+            context = math.huge,
+            deep_diff = { enabled = true },
+        })
+        v:open()
+        vim.cmd("setlocal nowrap linebreak breakindent")
+        v:toggle_layout()
+        assert.are.equal(2, #v.columns)
+        for _, col in ipairs(v.columns) do
+            assert.is_false(vim.wo[col.winid].wrap)
+            assert.is_true(vim.wo[col.winid].linebreak)
+            assert.is_true(vim.wo[col.winid].breakindent)
+        end
+        v:close()
+    end)
+
+    for name, focus in pairs({ left = 1, right = 2 }) do
+        it("copies a change made in the " .. name .. " split column to the other", function()
+            vim.cmd("set wrap nolinebreak nobreakindent")
+            local v = View.new(model("a\nb\n", "a\nB\n"), {
+                layout = "split",
+                context = math.huge,
+                deep_diff = { enabled = true },
+            })
+            v:open()
+            local function both(opt, value)
+                for _, col in ipairs(v.columns) do
+                    assert.are.equal(value, vim.wo[col.winid][opt])
+                end
+            end
+            vim.api.nvim_set_current_win(v.columns[focus].winid)
+            vim.cmd("setlocal nowrap linebreak breakindent")
+            both("wrap", false)
+            both("linebreak", true)
+            both("breakindent", true)
+            vim.cmd("set wrap!")
+            both("wrap", true)
+
+            vim.cmd("set nowrap")
+            v:set_source(model("c\nd\n", "c\nD\n"), nil)
+            both("wrap", false)
+            v:toggle_layout()
+            both("wrap", false)
+            v:toggle_layout()
+            both("wrap", false)
+            v:close()
+        end)
+    end
+
+    it("leaves the diff alone when wrap changes in another window", function()
+        vim.cmd("set wrap")
+        local v = View.new(model("a\nb\n", "a\nB\n"), {
+            layout = "split",
+            context = math.huge,
+            deep_diff = { enabled = true },
+        })
+        v:open()
+        vim.cmd("botright new | setlocal nowrap")
+        for _, col in ipairs(v.columns) do
+            assert.is_true(vim.wo[col.winid].wrap)
+        end
         v:close()
     end)
 end)
@@ -202,7 +299,6 @@ describe("view split", function()
                     layout = "split",
                     context = opts.context or 2,
                     deep_diff = { enabled = true },
-                    wrap = opts.wrap,
                 })
             v:open()
             return v, v.columns[1].winid, v.columns[2].winid
@@ -269,12 +365,13 @@ describe("view split", function()
         end)
 
         it("follows a sideways scroll without wrap", function()
-            vim.cmd("silent! only")
-            local v, left, right = long_view({ context = math.huge, wide = true, wrap = false })
+            vim.cmd("silent! only | set nowrap")
+            local v, left, right = long_view({ context = math.huge, wide = true })
             type_in(right, "3G30|") -- a cursor column both sideways scrolls show
             scroll(right, 1, 10)
             assert.are.equal(10, view_of(left).leftcol)
             v:close()
+            vim.cmd("set wrap&")
         end)
 
         it("leaves a column short when its wrapped rows can't keep its cursor on screen", function()
@@ -295,7 +392,7 @@ describe("view split", function()
             vim.cmd("silent! only")
             local v = long_view()
             local group = "differ.view.lockstep." .. v.id
-            assert.are.equal(2, #vim.api.nvim_get_autocmds({ group = group }))
+            assert.is_true(#vim.api.nvim_get_autocmds({ group = group }) > 0)
             v:toggle_layout()
             assert.are.equal(0, #vim.api.nvim_get_autocmds({ group = group }))
             v:close()

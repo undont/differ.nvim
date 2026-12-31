@@ -7,6 +7,8 @@
 -- on_submit/on_cancel; the window closes before the callback runs, so a mutation can
 -- reopen it cleanly on error
 
+local set_local = require("differ.util.win").set_local
+
 local M = {}
 
 -- window-local keys: <CR> submits normal mode, default behaviour in insert mode
@@ -55,7 +57,6 @@ end
 ---@return { close: fun() }
 function M.open(opts)
     local buf = vim.api.nvim_create_buf(false, true)
-    vim.bo[buf].filetype = "markdown"
     vim.bo[buf].bufhidden = "wipe"
     vim.bo[buf].buftype = "nofile"
     if opts.initial and opts.initial ~= "" then
@@ -69,14 +70,17 @@ function M.open(opts)
     end
 
     local win = open_split(buf, opts.layout, opts.anchor_win)
-    vim.wo[win].wrap = true
-    vim.wo[win].linebreak = true
-    vim.wo[win].number = false
-    vim.wo[win].relativenumber = false
-    vim.wo[win].signcolumn = "no"
+    -- defaults for prose, set before the filetype so a markdown ftplugin can override them
+    set_local(win, "wrap", true)
+    set_local(win, "linebreak", true)
+    -- set once the buffer is in its window, where an ftplugin's :setlocal has to land
+    vim.bo[buf].filetype = "markdown"
+    set_local(win, "number", false)
+    set_local(win, "relativenumber", false)
+    set_local(win, "signcolumn", "no")
     -- the title + submit hint live on the winbar so the mode (draft vs immediate) and
     -- the keys stay visible while editing; %% escapes for the winbar's statusline syntax
-    vim.wo[win].winbar = opts.title:gsub("%%", "%%%%") .. "   (<CR> submit · q cancel)"
+    set_local(win, "winbar", opts.title:gsub("%%", "%%%%") .. "   (<CR> submit · q cancel)")
 
     local closed = false
     local function shut()

@@ -1489,8 +1489,7 @@ end
 -- window appearance + buffer-local keymaps
 function Panel:_setup_window()
     local win = assert(self.winid)
-    -- window-local only: a plain vim.wo[win] write also sets the global default
-    -- (omits scope), leaking the panel's chrome onto every other window
+    -- window-local only, or a buffer opened in a split off the panel gets its chrome
     no_columns(win)
     set_wo(win, "wrap", false)
     set_wo(win, "cursorline", true)

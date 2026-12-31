@@ -2,10 +2,9 @@
 
 local M = {}
 
--- set a window-local option without disturbing the global default. plain
--- `vim.wo[win].opt = v` omits scope, so it sets the global value too (like :set,
--- not :setlocal), which leaks a window's dressing (gutter, folds, cursorline) onto
--- every other window in the session
+-- set an option on what `win` shows now. a plain `vim.wo[win].opt = v` omits scope, so
+-- it also sets the window's own global copy (like :set), which reaches the buffers opened
+-- in it later and the windows split from it
 ---@param win integer
 ---@param opt string
 ---@param val any

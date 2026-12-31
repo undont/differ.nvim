@@ -530,10 +530,10 @@ local merge_ns = vim.api.nvim_create_namespace("differ.merge")
 local flash_ns = vim.api.nvim_create_namespace("differ.merge.flash")
 
 -- open the merge tool on a file no other window shows, from an untracked one beside it
-local function open_unshown(root, relpath)
+local function open_unshown(root, relpath, layout)
     write(root .. "/untracked.txt", "x\n")
     vim.cmd.edit(root .. "/untracked.txt")
-    merge.open({ path = root .. "/" .. relpath })
+    merge.open({ path = root .. "/" .. relpath, layout = layout })
     return assert(merge.current())
 end
 
@@ -657,6 +657,47 @@ describe(":Differ mergetool", function()
         merge.close()
         vim.cmd.edit(root .. "/f.txt")
         assert_undressed()
+    end)
+
+    -- 'wrap' in each input pane, then in the result
+    local function pane_wraps()
+        local s = assert(merge.current())
+        local inputs = {}
+        for _, inp in ipairs(s.inputs) do
+            inputs[#inputs + 1] = vim.wo[inp.win].wrap
+        end
+        return inputs, vim.wo[s.result_win].wrap
+    end
+
+    it("follows the user's wrap in every pane", function()
+        for _, wrap in ipairs({ true, false }) do
+            local root = conflict_repo()
+            vim.cmd("enew | set " .. (wrap and "wrap" or "nowrap"))
+            open_unshown(root, "f.txt", "diff4")
+            local inputs, result = pane_wraps()
+            assert.are.same({ wrap, wrap, wrap }, inputs)
+            assert.are.equal(wrap, result)
+            merge.close()
+        end
+        vim.cmd("enew | set wrap&")
+    end)
+
+    it("keeps a :setlocal wrap on the result file through the session", function()
+        for _, wrap in ipairs({ true, false }) do
+            local root = conflict_repo()
+            vim.cmd("enew | set " .. (wrap and "nowrap" or "wrap"))
+            vim.cmd.edit(root .. "/f.txt")
+            vim.cmd("setlocal " .. (wrap and "wrap" or "nowrap"))
+            open_unshown(root, "f.txt") -- so only the buffer's stored options carry it
+            local inputs, result = pane_wraps()
+            assert.are.same({ not wrap, not wrap }, inputs)
+            assert.are.equal(wrap, result)
+            merge.close()
+            vim.cmd.edit(root .. "/f.txt")
+            assert.are.equal(wrap, vim.wo.wrap)
+            assert.are.equal(not wrap, vim.go.wrap)
+        end
+        vim.cmd("enew | set wrap&")
     end)
 
     it("hands the result buffer's own keymap back", function()

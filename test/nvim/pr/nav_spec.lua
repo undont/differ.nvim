@@ -612,6 +612,24 @@ describe("pr overview cursor + window-close guard", function()
         restore()
     end)
 
+    it("the diff taking over the page window gets the user's wrap options back", function()
+        vim.cmd("set nowrap nolinebreak nobreakindent")
+        local restore = open_overview(default_responses())
+        local page_win = pr.current_session().overview_win
+        assert.is_true(vim.wo[page_win].wrap)
+
+        local s = enter_review()
+        s.view:set_layout("split")
+        assert.are.equal(page_win, s.view.columns[1].winid)
+        for _, col in ipairs(s.view.columns) do
+            assert.is_false(vim.wo[col.winid].wrap)
+            assert.is_false(vim.wo[col.winid].linebreak)
+            assert.is_false(vim.wo[col.winid].breakindent)
+        end
+        vim.cmd("set wrap& linebreak& breakindent&")
+        restore()
+    end)
+
     it("closing the page window with a live review also ends the session", function()
         local restore = open_overview(default_responses())
         local s = enter_review()
@@ -1595,6 +1613,28 @@ describe("pr diff gc override lifetime under a forced marker layout", function()
         assert.are.same({}, s.thread_collapsed)
 
         cfg.comments.display = had
+        restore()
+    end)
+
+    it("never wraps the peek float, whatever the user's wrap", function()
+        vim.cmd("set wrap")
+        local restore = open_overview(default_responses())
+        local s = enter_review()
+        assert.is_true(vim.wait(1000, function()
+            return (pr.current_session().thread_anchors or {})[1] ~= nil
+        end))
+        s.view.layout = "split"
+        focus_thread_anchor(s)
+        assert.is_true(vim.wo.wrap)
+        threads.on_cursor(s)
+
+        local floats = vim.tbl_filter(function(w)
+            return vim.api.nvim_win_get_config(w).relative == "win"
+        end, vim.api.nvim_tabpage_list_wins(0))
+        assert.are.equal(1, #floats)
+        assert.is_false(vim.wo[floats[1]].wrap)
+        assert.is_truthy(vim.wo[floats[1]].winhl:find("differThreadBody", 1, true))
+        vim.cmd("set wrap&")
         restore()
     end)
 end)

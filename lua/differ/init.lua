@@ -107,7 +107,6 @@ function M.diff_model(model, opts)
         .new(model, {
             layout = opts.layout or cfg.layout,
             context = config.context_lines(opts.context or cfg.context),
-            wrap = cfg.wrap,
             counter = cfg.diff_counter,
             cursorline_tint = cfg.cursorline_tint,
             deep_diff = cfg.deep_diff,

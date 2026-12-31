@@ -23,7 +23,6 @@
 ---@class differ.Config
 ---@field layout differ.Layout
 ---@field context number|"full"  -- "full" or math.huge = whole file, no folds
----@field wrap boolean
 ---@field diff_counter boolean
 ---@field cursorline_tint boolean
 ---@field deep_diff { enabled: boolean, granularity: "word"|"char", similarity_threshold: number }
@@ -62,7 +61,6 @@ local COMMENTS = { "expanded", "peek", "markers" }
 M.defaults = {
     layout = "stacked",
     context = "full", -- whole file, no folds
-    wrap = true, -- soft-wrap long lines in the diff view
     diff_counter = true, -- "hunk K/N" counter in the diff window's winbar
 
     -- tint the diff cursor line by the line's change kind (a stronger add/delete

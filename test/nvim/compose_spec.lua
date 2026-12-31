@@ -97,4 +97,48 @@ describe("the compose window", function()
         assert.are.same({ "first attempt" }, vim.api.nvim_buf_get_lines(state.buf, 0, -1, false))
         state.handle.close()
     end)
+
+    describe("window options", function()
+        after_each(function()
+            vim.cmd("silent! only")
+            vim.cmd("set wrap& linebreak& number&")
+        end)
+
+        for _, layout in ipairs({ "stacked", "split" }) do
+            it("wraps at words whatever the user's wrap and linebreak, " .. layout, function()
+                for _, user in ipairs({ "wrap linebreak", "nowrap nolinebreak" }) do
+                    vim.cmd("set " .. user)
+                    local state = open({ layout = layout })
+                    assert.is_true(vim.wo[state.win].wrap)
+                    assert.is_true(vim.wo[state.win].linebreak)
+                    state.handle.close()
+                end
+            end)
+        end
+
+        it("takes the options a markdown ftplugin sets", function()
+            vim.cmd("set wrap linebreak number")
+            local ftplugin = vim.api.nvim_create_autocmd("FileType", {
+                pattern = "markdown",
+                command = "setlocal nowrap nolinebreak spell number",
+            })
+            local state = open()
+            vim.api.nvim_del_autocmd(ftplugin)
+            assert.is_false(vim.wo[state.win].wrap)
+            assert.is_false(vim.wo[state.win].linebreak)
+            assert.is_true(vim.wo[state.win].spell)
+            assert.is_false(vim.wo[state.win].number) -- differ's own dressing still wins
+            state.handle.close()
+        end)
+
+        it("keeps its own dressing out of the window's global values", function()
+            vim.cmd("set number")
+            local state = open()
+            assert.is_false(vim.wo[state.win].number)
+            assert.is_true(
+                vim.api.nvim_get_option_value("number", { scope = "global", win = state.win })
+            )
+            state.handle.close()
+        end)
+    end)
 end)

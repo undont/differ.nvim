@@ -126,7 +126,6 @@ require("differ").setup({
 
   layout = "stacked",            -- "stacked" | "split" (can be toggled with :Differ layout in-session)
   context = "full",              -- "full" = whole file, no folds | integer = lines of context, folds start closed
-  wrap = true,                   -- soft-wrap long lines in the diff view
   diff_counter = true,           -- hunk counter in the diff window's winbar
   cursorline_tint = true,        -- add/delete tint on the cursor line; only drawn when 'cursorline' is on
 
@@ -223,6 +222,8 @@ require("differ").setup({
   },
 })
 ```
+
+differ's windows use your `wrap`, `linebreak` and `breakindent`, except where the layout depends on them: the file panel, history list and thread peek never wrap, and the commit details float and PR overview always do. The comment window wraps at words by default; a markdown ftplugin can change that.
 
 The highlight groups differ defines are listed in [recipes](RECIPES.md#highlight-groups) (`:h differ-recipes-highlight-groups`); all carry `default = true`, so a `:highlight` of your own wins.
 
